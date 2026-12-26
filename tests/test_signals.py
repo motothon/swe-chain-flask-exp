@@ -1,15 +1,6 @@
 import pytest
 
-try:
-    import blinker
-except ImportError:
-    blinker = None
-
 import flask
-
-pytestmark = pytest.mark.skipif(
-    blinker is None, reason="Signals require the blinker library."
-)
 
 
 def test_template_rendered(app, client):
@@ -198,3 +189,118 @@ def test_appcontext_tearing_down_signal():
         assert len(recorded) == 1
     finally:
         flask.appcontext_tearing_down.disconnect(record_teardown, app)
+
+
+def test_signals_available_deprecated():
+    with pytest.deprecated_call(match="signals_available"):
+        assert flask.signals_available
+
+    with pytest.deprecated_call(match="signals_available"):
+        assert flask.signals.signals_available
+
+
+def test_custom_namespace_signal():
+    ns = flask.signals.Namespace()
+    sig = ns.signal("custom")
+    assert ns.signal("custom") is sig
+    recorded = []
+
+    def record(sender, **kwargs):
+        recorded.append((sender, kwargs))
+
+    with sig.connected_to(record):
+        sig.send("x", value=1)
+
+    assert recorded == [("x", {"value": 1})]
+
+
+def test_async_receiver_requires_wrapper():
+    pytest.importorskip("asgiref")
+    sig = flask.signals.Namespace().signal("async-test")
+
+    async def record(sender, **kwargs):
+        pass
+
+    with sig.connected_to(record):
+        with pytest.raises(RuntimeError, match="coroutine"):
+            sig.send("x")
+
+
+def test_async_signal_receivers(app, client):
+    pytest.importorskip("asgiref")
+    app.secret_key = "secret"
+    recorded = []
+
+    async def record(name, sender, **kwargs):
+        recorded.append((name, sender, sorted(kwargs)))
+
+    def make(name):
+        async def receiver(sender, **kwargs):
+            await record(name, sender, **kwargs)
+
+        return receiver
+
+    def sync_receiver(sender, **kwargs):
+        recorded.append(("sync", sender, sorted(kwargs)))
+
+    receivers = {
+        flask.request_started: make("request_started"),
+        flask.request_finished: make("request_finished"),
+        flask.request_tearing_down: make("request_tearing_down"),
+        flask.appcontext_pushed: make("appcontext_pushed"),
+        flask.appcontext_popped: make("appcontext_popped"),
+        flask.appcontext_tearing_down: make("appcontext_tearing_down"),
+        flask.before_render_template: make("before_render_template"),
+        flask.template_rendered: make("template_rendered"),
+        flask.message_flashed: make("message_flashed"),
+        flask.got_request_exception: make("got_request_exception"),
+    }
+
+    @app.route("/")
+    def index():
+        flask.flash("hello", "info")
+        return flask.render_template_string("{{ 1 }}")
+
+    @app.route("/error")
+    def error():
+        raise ZeroDivisionError
+
+    for signal, receiver in receivers.items():
+        signal.connect(receiver, app)
+
+    flask.request_started.connect(sync_receiver, app)
+
+    try:
+        assert client.get("/").data == b"1"
+        app.testing = False
+        assert client.get("/error").status_code == 500
+    finally:
+        for signal, receiver in receivers.items():
+            signal.disconnect(receiver, app)
+
+        flask.request_started.disconnect(sync_receiver, app)
+
+    names = {name for name, _, _ in recorded}
+    assert names == {
+        "request_started",
+        "request_finished",
+        "request_tearing_down",
+        "appcontext_pushed",
+        "appcontext_popped",
+        "appcontext_tearing_down",
+        "before_render_template",
+        "template_rendered",
+        "message_flashed",
+        "got_request_exception",
+        "sync",
+    }
+    assert all(sender is app for _, sender, _ in recorded)
+    payloads = {name: kwargs for name, _, kwargs in recorded}
+    assert payloads["request_finished"] == ["response"]
+    assert payloads["request_tearing_down"] == ["exc"]
+    assert payloads["appcontext_tearing_down"] == ["exc"]
+    assert payloads["template_rendered"] == ["context", "template"]
+    assert payloads["before_render_template"] == ["context", "template"]
+    assert payloads["message_flashed"] == ["category", "message"]
+    assert payloads["got_request_exception"] == ["exception"]
+    assert payloads["request_started"] == []

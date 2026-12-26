@@ -42,7 +42,6 @@ AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints a
 # subclass (such as the app's response_class) are accepted.
 AfterRequestCallable = t.Callable[[t.Any], "Response"]
 AfterRequestDecorator = t.TypeVar("AfterRequestDecorator", bound=AfterRequestCallable)
-BeforeFirstRequestCallable = t.Callable[[], None]
 BeforeRequestCallable = t.Callable[[], t.Optional[ResponseReturnValue]]
 TeardownCallable = t.Callable[[t.Optional[BaseException]], None]
 TemplateContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]

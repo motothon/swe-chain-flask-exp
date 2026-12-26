@@ -1,6 +1,7 @@
 include CHANGES.rst
 include CONTRIBUTING.rst
 include tox.ini
+include .flake8
 include requirements/*.txt
 graft artwork
 graft docs

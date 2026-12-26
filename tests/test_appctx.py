@@ -277,3 +277,11 @@ def test_pop_wrong_app_context(app):
 
     # the context var was still reset, clean up the remaining context
     ctx2._cv_tokens.clear()
+
+
+def test_deprecated_app_ctx_stack_push_pop_removed():
+    with pytest.deprecated_call():
+        stack = flask._app_ctx_stack
+
+    assert not hasattr(stack, "push")
+    assert not hasattr(stack, "pop")

@@ -8,8 +8,6 @@ from datetime import date
 
 from werkzeug.http import http_date
 
-from ..globals import request
-
 if t.TYPE_CHECKING:  # pragma: no cover
     from ..app import Flask
     from ..wrappers import Response
@@ -120,17 +118,6 @@ def _default(o: t.Any) -> t.Any:
     raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
 
 
-def _warn_config(key: str, attr: str) -> None:
-    import warnings
-
-    warnings.warn(
-        f"The '{key}' config key is deprecated and will be removed in"
-        f" Flask 2.3. Set 'app.json.{attr}' instead.",
-        DeprecationWarning,
-        stacklevel=4,
-    )
-
-
 class DefaultJSONProvider(JSONProvider):
     """Provide JSON operations using Python's built-in :mod:`json`
     library. Serializes the following additional data types:
@@ -185,43 +172,9 @@ class DefaultJSONProvider(JSONProvider):
         :param obj: The data to serialize.
         :param kwargs: Passed to :func:`json.dumps`.
         """
-        cls = self._app._json_encoder
-        bp = self._app.blueprints.get(request.blueprint) if request else None
-
-        if bp is not None and bp._json_encoder is not None:
-            cls = bp._json_encoder
-
-        if cls is not None:
-            import warnings
-
-            warnings.warn(
-                "Setting 'json_encoder' on the app or a blueprint is"
-                " deprecated and will be removed in Flask 2.3."
-                " Customize 'app.json' instead.",
-                DeprecationWarning,
-            )
-            kwargs.setdefault("cls", cls)
-
-            if "default" not in cls.__dict__:
-                kwargs.setdefault("default", self.default)
-        else:
-            kwargs.setdefault("default", self.default)
-
-        ensure_ascii = self._app.config["JSON_AS_ASCII"]
-        sort_keys = self._app.config["JSON_SORT_KEYS"]
-
-        if ensure_ascii is not None:
-            _warn_config("JSON_AS_ASCII", "ensure_ascii")
-        else:
-            ensure_ascii = self.ensure_ascii
-
-        if sort_keys is not None:
-            _warn_config("JSON_SORT_KEYS", "sort_keys")
-        else:
-            sort_keys = self.sort_keys
-
-        kwargs.setdefault("ensure_ascii", ensure_ascii)
-        kwargs.setdefault("sort_keys", sort_keys)
+        kwargs.setdefault("default", self.default)
+        kwargs.setdefault("ensure_ascii", self.ensure_ascii)
+        kwargs.setdefault("sort_keys", self.sort_keys)
         return json.dumps(obj, **kwargs)
 
     def loads(self, s: t.Union[str, bytes], **kwargs: t.Any) -> t.Any:
@@ -230,23 +183,6 @@ class DefaultJSONProvider(JSONProvider):
         :param s: Text or UTF-8 bytes.
         :param kwargs: Passed to :func:`json.loads`.
         """
-        cls = self._app._json_decoder
-        bp = self._app.blueprints.get(request.blueprint) if request else None
-
-        if bp is not None and bp._json_decoder is not None:
-            cls = bp._json_decoder
-
-        if cls is not None:
-            import warnings
-
-            warnings.warn(
-                "Setting 'json_decoder' on the app or a blueprint is"
-                " deprecated and will be removed in Flask 2.3."
-                " Customize 'app.json' instead.",
-                DeprecationWarning,
-            )
-            kwargs.setdefault("cls", cls)
-
         return json.loads(s, **kwargs)
 
     def response(self, *args: t.Any, **kwargs: t.Any) -> "Response":
@@ -267,18 +203,7 @@ class DefaultJSONProvider(JSONProvider):
         """
         obj = self._prepare_response_obj(args, kwargs)
         dump_args: t.Dict[str, t.Any] = {}
-        pretty = self._app.config["JSONIFY_PRETTYPRINT_REGULAR"]
-        mimetype = self._app.config["JSONIFY_MIMETYPE"]
-
-        if pretty is not None:
-            _warn_config("JSONIFY_PRETTYPRINT_REGULAR", "compact")
-        else:
-            pretty = self.compact is False or (self.compact is None and self._app.debug)
-
-        if mimetype is not None:
-            _warn_config("JSONIFY_MIMETYPE", "mimetype")
-        else:
-            mimetype = self.mimetype
+        pretty = self.compact is False or (self.compact is None and self._app.debug)
 
         if pretty:
             dump_args.setdefault("indent", 2)
@@ -286,5 +211,5 @@ class DefaultJSONProvider(JSONProvider):
             dump_args.setdefault("separators", (",", ":"))
 
         return self._app.response_class(
-            f"{self.dumps(obj, **dump_args)}\n", mimetype=mimetype
+            f"{self.dumps(obj, **dump_args)}\n", mimetype=self.mimetype
         )

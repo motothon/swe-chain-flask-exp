@@ -765,12 +765,6 @@ def test_app_request_processing(app, client):
     bp = flask.Blueprint("bp", __name__)
     evts = []
 
-    with pytest.deprecated_call():
-
-        @bp.before_app_first_request
-        def before_first_request():
-            evts.append("first")
-
     @bp.before_app_request
     def before_app():
         evts.append("before")
@@ -798,12 +792,12 @@ def test_app_request_processing(app, client):
     # first request
     resp = client.get("/").data
     assert resp == b"request|after"
-    assert evts == ["first", "before", "after", "teardown"]
+    assert evts == ["before", "after", "teardown"]
 
     # second request
     resp = client.get("/").data
     assert resp == b"request|after"
-    assert evts == ["first"] + ["before", "after", "teardown"] * 2
+    assert evts == ["before", "after", "teardown"] * 2
 
 
 def test_app_url_processors(app, client):
@@ -1229,7 +1223,7 @@ def test_nested_cli_group_uses_registered_name(app) -> None:
     assert "renamed" in app.cli.commands
 
 
-def test_blueprint_setup_after_registration_warns(app, client):
+def test_blueprint_setup_after_registration_raises(app, client):
     bp = flask.Blueprint("bp", __name__)
 
     @bp.route("/")
@@ -1238,13 +1232,13 @@ def test_blueprint_setup_after_registration_warns(app, client):
 
     app.register_blueprint(bp)
 
-    with pytest.warns(UserWarning, match="setup method 'add_url_rule'"):
+    with pytest.raises(AssertionError, match="setup method 'add_url_rule'"):
         bp.add_url_rule("/late", "late", lambda: "late")
 
-    with pytest.warns(UserWarning, match="setup method 'before_request'"):
+    with pytest.raises(AssertionError, match="setup method 'before_request'"):
         bp.before_request(lambda: None)
 
-    with pytest.warns(UserWarning, match="registered at least once"):
+    with pytest.raises(AssertionError, match="registered at least once"):
         bp.app_template_filter()(lambda x: x)
 
     # existing behavior is unaffected
@@ -1267,21 +1261,87 @@ def test_blueprint_setup_before_registration_does_not_warn(app):
     app.register_blueprint(bp, name="again", url_prefix="/again")
 
 
-def test_blueprint_json_encoder_deprecated():
+def test_blueprint_json_encoder_removed():
     bp = flask.Blueprint("bp", __name__)
-
-    with pytest.deprecated_call():
-        assert bp.json_encoder is None
-
-    with pytest.deprecated_call():
-        assert bp.json_decoder is None
+    assert not hasattr(bp, "json_encoder")
+    assert not hasattr(bp, "json_decoder")
+    assert not hasattr(bp, "before_app_first_request")
 
 
-def test_blueprint_json_encoder_set_deprecated():
-    bp = flask.Blueprint("bp", __name__)
+def test_empty_name_not_allowed(app, client):
+    with pytest.raises(ValueError, match="may not be empty"):
+        flask.Blueprint("", __name__)
 
-    with pytest.deprecated_call():
-        bp.json_encoder = None
 
-    with pytest.deprecated_call():
-        bp.json_decoder = None
+def test_nesting_subdomains(app, client) -> None:
+    subdomain = "api"
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__)
+
+    @child.route("/child/")
+    def index():
+        return "child"
+
+    parent.register_blueprint(child)
+    app.register_blueprint(parent, subdomain=subdomain)
+
+    client.allow_subdomain_redirects = True
+
+    domain_name = "domain.tld"
+    app.config["SERVER_NAME"] = domain_name
+    response = client.get("/child/", base_url="http://api." + domain_name)
+
+    assert response.status_code == 200
+    assert response.data == b"child"
+
+    response = client.get("/child/", base_url="http://" + domain_name)
+    assert response.status_code == 404
+
+
+def test_child_and_parent_subdomain(app, client) -> None:
+    child_subdomain = "api"
+    parent_subdomain = "parent"
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__, subdomain=child_subdomain)
+
+    @child.route("/")
+    def index():
+        return "child"
+
+    parent.register_blueprint(child)
+    app.register_blueprint(parent, subdomain=parent_subdomain)
+
+    domain_name = "domain.tld"
+    app.config["SERVER_NAME"] = domain_name
+    response = client.get(
+        "/", base_url=f"http://{child_subdomain}.{parent_subdomain}.{domain_name}"
+    )
+
+    assert response.status_code == 200
+    assert response.data == b"child"
+
+    response = client.get("/", base_url=f"http://{child_subdomain}.{domain_name}")
+    assert response.status_code == 404
+
+    response = client.get("/", base_url=f"http://{parent_subdomain}.{domain_name}")
+    assert response.status_code == 404
+
+
+def test_child_subdomain_only(app, client) -> None:
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__)
+
+    @child.route("/")
+    def index():
+        return "child"
+
+    parent.register_blueprint(child, subdomain="api")
+    app.register_blueprint(parent)
+
+    app.config["SERVER_NAME"] = "domain.tld"
+    response = client.get("/", base_url="http://api.domain.tld")
+    assert response.status_code == 200
+    assert response.data == b"child"
+
+    response = client.get("/", base_url="http://domain.tld")
+    assert response.status_code == 404

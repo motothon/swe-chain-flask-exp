@@ -38,6 +38,52 @@ def test_config_from_file():
     common_object_test(app)
 
 
+def _load_toml_module():
+    try:
+        import tomllib
+    except ImportError:
+        tomllib = pytest.importorskip("tomli")
+
+    return tomllib
+
+
+def test_config_from_file_toml():
+    tomllib = _load_toml_module()
+    app = flask.Flask(__name__)
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    app.config.from_file(
+        os.path.join(current_dir, "static", "config.toml"), tomllib.load, text=False
+    )
+    common_object_test(app)
+
+
+def test_config_from_file_binary_loader_gets_bytes():
+    app = flask.Flask(__name__)
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    seen = []
+
+    def load(f):
+        data = f.read()
+        seen.append(type(data))
+        return json.loads(data)
+
+    assert app.config.from_file(
+        os.path.join(current_dir, "static", "config.json"), load, text=False
+    )
+    assert seen == [bytes]
+    common_object_test(app)
+
+
+def test_config_from_file_binary_missing_silent():
+    app = flask.Flask(__name__)
+    assert not app.config.from_file(
+        "missing.toml", load=lambda f: {}, silent=True, text=False
+    )
+
+    with pytest.raises(OSError, match="Unable to load configuration file"):
+        app.config.from_file("missing.toml", load=lambda f: {}, text=False)
+
+
 def test_config_from_json_removed():
     app = flask.Flask(__name__)
     assert not hasattr(app.config, "from_json")
@@ -240,40 +286,40 @@ def test_send_file_max_age():
     with app.app_context():
         assert app.get_send_file_max_age(None) == 7200
 
-    with pytest.deprecated_call():
-        assert app.send_file_max_age_default.seconds == 7200
+
+@pytest.mark.parametrize(
+    "attr",
+    [
+        "session_cookie_name",
+        "send_file_max_age_default",
+        "use_x_sendfile",
+        "templates_auto_reload",
+        "propagate_exceptions",
+        "preserve_context_on_exception",
+        "json_encoder",
+        "json_decoder",
+        "env",
+    ],
+)
+def test_removed_config_attributes(attr):
+    app = flask.Flask(__name__)
+    assert not hasattr(app, attr)
 
 
 @pytest.mark.parametrize(
-    ("attr", "key", "value"),
+    "key",
     [
-        ("session_cookie_name", "SESSION_COOKIE_NAME", "custom"),
-        ("use_x_sendfile", "USE_X_SENDFILE", True),
-        ("templates_auto_reload", "TEMPLATES_AUTO_RELOAD", True),
+        "ENV",
+        "PRESERVE_CONTEXT_ON_EXCEPTION",
+        "JSON_AS_ASCII",
+        "JSON_SORT_KEYS",
+        "JSONIFY_MIMETYPE",
+        "JSONIFY_PRETTYPRINT_REGULAR",
     ],
 )
-def test_deprecated_config_attributes(attr, key, value):
+def test_removed_config_keys(key):
     app = flask.Flask(__name__)
-
-    with pytest.deprecated_call():
-        setattr(app, attr, value)
-
-    assert app.config[key] == value
-
-    with pytest.deprecated_call():
-        assert getattr(app, attr) == value
-
-
-def test_deprecated_propagate_exceptions():
-    app = flask.Flask(__name__)
-
-    with pytest.deprecated_call():
-        assert not app.propagate_exceptions
-
-    app.config["PROPAGATE_EXCEPTIONS"] = True
-
-    with pytest.deprecated_call():
-        assert app.propagate_exceptions
+    assert key not in app.config
 
 
 def test_session_cookie_name_config(app, client):

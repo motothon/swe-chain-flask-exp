@@ -664,6 +664,50 @@ class TestRoutes:
         assert result.exit_code == 0
         assert "No routes were registered." in result.output
 
+    def test_no_domain_column(self, invoke):
+        output = invoke(["routes"]).output
+        header = output.splitlines()[0]
+        assert header.split() == ["Endpoint", "Methods", "Rule"]
+        assert "Subdomain" not in output
+        assert "Host" not in output
+
+    def test_subdomain(self, runner):
+        app = Flask(__name__, static_folder=None)
+        app.add_url_rule("/a", subdomain="a", endpoint="a")
+        app.add_url_rule("/b", subdomain="b", endpoint="b")
+        app.add_url_rule("/c", endpoint="c")
+        cli = FlaskGroup(create_app=lambda: app)
+        result = runner.invoke(cli, ["routes"])
+        assert result.exit_code == 0
+        lines = result.output.splitlines()
+        assert lines[0].split() == ["Endpoint", "Methods", "Subdomain", "Rule"]
+        assert lines[2].split() == ["a", "GET", "a", "/a"]
+        assert lines[4].split() == ["c", "GET", "/c"]
+
+        result = runner.invoke(cli, ["routes", "--sort", "domain"])
+        assert result.exit_code == 0
+        self.expect_order(["c", "a", "b"], result.output)
+
+    def test_host(self, runner):
+        app = Flask(__name__, static_folder=None, host_matching=True)
+        app.add_url_rule("/a", host="b.example", endpoint="a")
+        app.add_url_rule("/b", host="a.example", endpoint="b")
+        cli = FlaskGroup(create_app=lambda: app)
+        result = runner.invoke(cli, ["routes"])
+        assert result.exit_code == 0
+        lines = result.output.splitlines()
+        assert lines[0].split() == ["Endpoint", "Methods", "Host", "Rule"]
+        assert lines[2].split() == ["a", "GET", "b.example", "/a"]
+
+        result = runner.invoke(cli, ["routes", "-s", "domain"])
+        self.expect_order(["b", "a"], result.output)
+
+    def test_domain_sort_without_domains(self, invoke):
+        assert (
+            invoke(["routes", "-s", "domain"]).output
+            == invoke(["routes", "-s", "match"]).output
+        )
+
 
 def _has_dotenv():
     try:
@@ -919,26 +963,42 @@ def test_metadata_module_selection():
         assert flask.cli.metadata is importlib_metadata
 
 
+def _load_pyproject():
+    try:
+        import tomllib
+    except ImportError:
+        tomllib = pytest.importorskip("tomli")
+
+    pyproject = Path(__file__).parents[1] / "pyproject.toml"
+
+    if not pyproject.is_file():
+        pytest.skip("pyproject.toml is not available")
+
+    with pyproject.open("rb") as f:
+        return tomllib.load(f)
+
+
 def test_importlib_metadata_requirement():
     # Python < 3.10 must install a compatible importlib_metadata, newer
     # versions must not require it.
-    import ast
-
-    setup_py = Path(__file__).parents[1] / "setup.py"
-
-    if not setup_py.is_file():
-        pytest.skip("setup.py is not available")
-
-    tree = ast.parse(setup_py.read_text(encoding="utf-8"))
-    requires = None
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.keyword) and node.arg == "install_requires":
-            requires = ast.literal_eval(node.value)
-
-    assert requires is not None
+    requires = _load_pyproject()["project"]["dependencies"]
     req = [r for r in requires if r.replace(" ", "").startswith("importlib-metadata")]
     assert req == ["importlib-metadata>=3.6.0; python_version < '3.10'"]
+
+
+def test_packaging_metadata():
+    data = _load_pyproject()
+    project = data["project"]
+    assert project["requires-python"] == ">=3.8"
+    deps = {r.split(">=")[0]: r for r in project["dependencies"]}
+    assert deps["Werkzeug"] == "Werkzeug>=2.3.0"
+    assert deps["Jinja2"] == "Jinja2>=3.1.2"
+    assert deps["itsdangerous"] == "itsdangerous>=2.1.2"
+    assert deps["click"] == "click>=8.1.3"
+    assert deps["blinker"] == "blinker>=1.6.2"
+    assert set(project["optional-dependencies"]) == {"async", "dotenv"}
+    assert project["scripts"] == {"flask": "flask.cli:main"}
+    assert not (Path(__file__).parents[1] / "setup.py").exists()
 
 
 def test_main_no_click_deprecation_warning():

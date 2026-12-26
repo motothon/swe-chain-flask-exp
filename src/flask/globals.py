@@ -13,39 +13,29 @@ if t.TYPE_CHECKING:  # pragma: no cover
 
 
 class _FakeStack:
-    """Compatibility shim for the removed ``LocalStack`` objects. Reads
-    and writes go to the context var that now stores the context.
+    """Compatibility shim for the removed ``LocalStack`` objects. Only
+    read access to the current context through :attr:`top` remains.
     Every access shows a deprecation warning.
+
+    .. versionchanged:: 2.3
+        The ``push`` and ``pop`` methods were removed.
     """
 
     def __init__(self, name: str, cv: ContextVar) -> None:
         self.name = name
         self.cv = cv
 
-    def _warn(self) -> None:
+    @property
+    def top(self) -> t.Optional[t.Any]:
         import warnings
 
         warnings.warn(
-            f"'_{self.name}_ctx_stack' is deprecated and will be"
-            " removed in Flask 2.3. Use 'g' to store data, or"
-            f" '{self.name}_ctx' to access the current context.",
+            f"'_{self.name}_ctx_stack' is deprecated and will be removed in Flask 2.4."
+            f" Use 'g' to store data, or '{self.name}_ctx' to access the current"
+            " context.",
             DeprecationWarning,
-            stacklevel=3,
+            stacklevel=2,
         )
-
-    def push(self, obj: t.Any) -> None:
-        self._warn()
-        self.cv.set(obj)
-
-    def pop(self) -> t.Any:
-        self._warn()
-        ctx = self.cv.get(None)
-        self.cv.set(None)
-        return ctx
-
-    @property
-    def top(self) -> t.Optional[t.Any]:
-        self._warn()
         return self.cv.get(None)
 
 
@@ -105,7 +95,7 @@ def __getattr__(name: str) -> t.Any:
         import warnings
 
         warnings.warn(
-            "'_app_ctx_stack' is deprecated and will be removed in Flask 2.3.",
+            "'_app_ctx_stack' is deprecated and will be removed in Flask 2.4.",
             DeprecationWarning,
             stacklevel=2,
         )
@@ -115,7 +105,7 @@ def __getattr__(name: str) -> t.Any:
         import warnings
 
         warnings.warn(
-            "'_request_ctx_stack' is deprecated and will be removed in Flask 2.3.",
+            "'_request_ctx_stack' is deprecated and will be removed in Flask 2.4.",
             DeprecationWarning,
             stacklevel=2,
         )

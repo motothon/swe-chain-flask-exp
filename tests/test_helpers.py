@@ -5,7 +5,6 @@ import pytest
 
 import flask
 from flask.helpers import get_debug_flag
-from flask.helpers import get_env
 
 
 class FakePath:
@@ -332,25 +331,15 @@ class TestHelpers:
             assert get_debug_flag() == expected_flag
         assert get_debug_flag() == expected_default_flag
 
-    @pytest.mark.parametrize(
-        "env, ref_env, debug",
-        [
-            ("", "production", False),
-            ("production", "production", False),
-            ("development", "development", True),
-            ("other", "other", False),
-        ],
-    )
-    def test_get_env(self, monkeypatch, capsys, env, ref_env, debug):
-        monkeypatch.setenv("FLASK_ENV", env)
-        assert get_debug_flag() == debug
-        assert "'FLASK_ENV' is deprecated" in capsys.readouterr().err
+    def test_flask_env_ignored(self, monkeypatch):
+        monkeypatch.delenv("FLASK_DEBUG", raising=False)
+        monkeypatch.setenv("FLASK_ENV", "development")
+        assert get_debug_flag() is False
 
-        with pytest.deprecated_call():
-            assert get_env() == ref_env
+    def test_get_env_removed(self):
+        assert not hasattr(flask.helpers, "get_env")
 
     def test_debug_flag_without_env(self, monkeypatch):
-        monkeypatch.delenv("FLASK_ENV", raising=False)
         monkeypatch.delenv("FLASK_DEBUG", raising=False)
         assert get_debug_flag() is False
 
@@ -500,3 +489,23 @@ class TestAppHelpers:
 
         with pytest.raises(NotFound):
             flask.abort(404)
+
+
+def test_locked_cached_property_deprecated():
+    with pytest.deprecated_call(match="locked_cached_property"):
+
+        class Example:
+            @flask.helpers.locked_cached_property
+            def value(self):
+                return object()
+
+    obj = Example()
+    assert obj.value is obj.value
+
+
+def test_is_ip_deprecated():
+    with pytest.deprecated_call(match="is_ip"):
+        assert flask.helpers.is_ip("127.0.0.1")
+
+    with pytest.deprecated_call(match="is_ip"):
+        assert not flask.helpers.is_ip("example.com")
