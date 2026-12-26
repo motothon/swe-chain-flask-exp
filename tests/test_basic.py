@@ -637,6 +637,17 @@ def test_session_vary_cookie(app, client):
         flask.session["test"] = "test"
         return response
 
+    @app.route("/clear")
+    def clear():
+        flask.session.clear()
+        return ""
+
+    @app.route("/clear-not-accessed")
+    def clear_not_accessed():
+        flask.session.clear()
+        flask.session.accessed = False
+        return ""
+
     @app.route("/no-vary-header")
     def no_vary_header():
         return ""
@@ -658,6 +669,30 @@ def test_session_vary_cookie(app, client):
     expect("/vary-cookie-header-set")
     expect("/vary-header-set", "Accept-Encoding, Accept-Language, Cookie")
     expect("/no-vary-header", None)
+    # clearing the session deletes the cookie, which depends on Cookie
+    expect("/clear")
+    client.get("/set")
+    expect("/clear-not-accessed")
+
+
+def test_session_refresh_vary(app, client):
+    @app.get("/login")
+    def login():
+        flask.session["user_id"] = 1
+        flask.session.permanent = True
+        return ""
+
+    @app.get("/ignored")
+    def ignored():
+        return ""
+
+    rv = client.get("/login")
+    assert rv.headers["Vary"] == "Cookie"
+    # SESSION_REFRESH_EACH_REQUEST sets the cookie on every request even
+    # though the view didn't access the session.
+    rv = client.get("/ignored")
+    assert "Set-Cookie" in rv.headers
+    assert rv.headers["Vary"] == "Cookie"
 
 
 def test_flashes(app, req_ctx):
