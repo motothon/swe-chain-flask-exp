@@ -717,3 +717,76 @@ def test_app_json_encoder_deprecated(app):
 
     with pytest.deprecated_call():
         assert app.json_decoder is flask.json.JSONDecoder
+
+
+def test_app_json_encoder_set_deprecated(app):
+    class MyEncoder(flask.json.JSONEncoder):
+        pass
+
+    class MyDecoder(flask.json.JSONDecoder):
+        pass
+
+    with pytest.deprecated_call():
+        app.json_encoder = MyEncoder
+
+    with pytest.deprecated_call():
+        app.json_decoder = MyDecoder
+
+    with pytest.deprecated_call():
+        assert app.json_encoder is MyEncoder
+
+    with pytest.deprecated_call():
+        assert app.json_decoder is MyDecoder
+
+
+def test_default_json_no_deprecation_warning(app, client):
+    # filterwarnings=error would fail if the default provider warned
+    # about the deprecated encoder/decoder when they were never set.
+    @app.route("/", methods=["POST"])
+    def index():
+        return flask.jsonify(flask.json.loads(flask.json.dumps(flask.request.json)))
+
+    rv = client.post("/", json={"a": [1, 2]})
+    assert rv.json == {"a": [1, 2]}
+
+
+def test_blueprint_json_encoder_precedence(app, client):
+    with pytest.deprecated_call():
+
+        class AppEncoder(flask.json.JSONEncoder):
+            def default(self, o):
+                return "app"
+
+        class BPEncoder(flask.json.JSONEncoder):
+            def default(self, o):
+                return "bp"
+
+        app.json_encoder = AppEncoder
+        bp = flask.Blueprint("bp", __name__)
+        other = flask.Blueprint("other", __name__)
+        bp.json_encoder = BPEncoder
+
+    @app.route("/app")
+    def app_view():
+        return flask.json.dumps(object())
+
+    @bp.route("/bp")
+    def bp_view():
+        return flask.json.dumps(object())
+
+    @other.route("/other")
+    def other_view():
+        return flask.json.dumps(object())
+
+    app.register_blueprint(bp)
+    app.register_blueprint(other)
+
+    with pytest.deprecated_call():
+        assert client.get("/app").data == b'"app"'
+
+    with pytest.deprecated_call():
+        assert client.get("/bp").data == b'"bp"'
+
+    # a blueprint that doesn't set an encoder uses the app's
+    with pytest.deprecated_call():
+        assert client.get("/other").data == b'"app"'

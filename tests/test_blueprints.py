@@ -1275,3 +1275,13 @@ def test_blueprint_json_encoder_deprecated():
 
     with pytest.deprecated_call():
         assert bp.json_decoder is None
+
+
+def test_blueprint_json_encoder_set_deprecated():
+    bp = flask.Blueprint("bp", __name__)
+
+    with pytest.deprecated_call():
+        bp.json_encoder = None
+
+    with pytest.deprecated_call():
+        bp.json_decoder = None
