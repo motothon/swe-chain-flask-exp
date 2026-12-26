@@ -1,5 +1,6 @@
 import logging
 
+import jinja2
 import pytest
 import werkzeug.serving
 from jinja2 import TemplateNotFound
@@ -518,3 +519,40 @@ def test_stream_template_signals_and_context(app):
 
 def test_render_template_unchanged(app, app_ctx):
     assert flask.render_template_string("{{ 1 + 1 }}") == "2"
+
+
+@pytest.mark.parametrize(
+    ("name", "escaped"),
+    [
+        ("image.svg", True),
+        ("page.html", True),
+        ("page.htm", True),
+        ("feed.xml", True),
+        ("page.xhtml", True),
+        ("mail.txt", False),
+    ],
+)
+def test_autoescape_by_extension(app, req_ctx, name, escaped):
+    app.jinja_loader = jinja2.DictLoader({name: "{{ value }}"})
+    rv = flask.render_template(name, value="<b>&</b>")
+    assert rv == ("&lt;b&gt;&amp;&lt;/b&gt;" if escaped else "<b>&</b>")
+
+
+def test_template_folder_pathlib(tmp_path):
+    from pathlib import Path
+
+    root = tmp_path / "pkg"
+    (root / "views").mkdir(parents=True)
+    (root / "views" / "hello.svg").write_text("<svg>{{ v }}</svg>")
+    (root / "bp_views").mkdir()
+    (root / "bp_views" / "bp.html").write_text("bp {{ v }}")
+
+    app = flask.Flask(__name__, root_path=str(root), template_folder=Path("views"))
+    bp = flask.Blueprint(
+        "bp", __name__, root_path=str(root), template_folder=Path("bp_views")
+    )
+    app.register_blueprint(bp)
+
+    with app.test_request_context():
+        assert flask.render_template("hello.svg", v="<x>") == "<svg>&lt;x&gt;</svg>"
+        assert flask.render_template("bp.html", v="<x>") == "bp &lt;x&gt;"

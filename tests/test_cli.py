@@ -1199,3 +1199,24 @@ def test_shell_banner(runner, monkeypatch):
         "App: shellapp",
         f"Instance: {app.instance_path}",
     ]
+
+
+@pytest.mark.parametrize(
+    ("args", "debug"),
+    [([], False), (["--debug"], True), (["--no-debug"], False)],
+)
+def test_run_debug_option(runner, run_simple_calls, monkeypatch, args, debug):
+    monkeypatch.delenv("FLASK_DEBUG", raising=False)
+    cli = FlaskGroup(create_app=lambda: Flask("rundebug"))
+    result = runner.invoke(cli, ["run", *args])
+    assert result.exit_code == 0, result.output
+    assert f" * Debug mode: {'on' if debug else 'off'}" in result.output
+    (args_, kwargs), = run_simple_calls
+    assert kwargs["use_reloader"] is debug
+    assert kwargs["use_debugger"] is debug
+
+
+def test_run_help_lists_debug(runner):
+    result = runner.invoke(FlaskGroup(create_app=lambda: Flask("h")), ["run", "--help"])
+    assert result.exit_code == 0
+    assert "--debug / --no-debug" in result.output
