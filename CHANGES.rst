@@ -1,5 +1,14 @@
 .. currentmodule:: flask
 
+Version 2.2.4
+-------------
+
+Unreleased
+
+-   Update for compatibility with Werkzeug 2.3.
+-   ``session_transaction`` raises ``TypeError`` if the client was
+    created with ``use_cookies=False``.
+
 Version 2.2.3
 -------------
 
