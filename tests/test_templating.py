@@ -1,7 +1,9 @@
 import logging
+from pathlib import Path
 
 import pytest
 import werkzeug.serving
+from jinja2 import DictLoader
 from jinja2 import TemplateNotFound
 
 import flask
@@ -103,6 +105,44 @@ def test_no_escaping(app, client):
 def test_escaping_without_template_filename(app, client, req_ctx):
     assert flask.render_template_string("{{ foo }}", foo="<test>") == "&lt;test&gt;"
     assert flask.render_template("mail.txt", foo="<test>") == "<test> Mail"
+
+
+@pytest.mark.parametrize(
+    ("name", "expect"),
+    [
+        ("a.html", True),
+        ("a.htm", True),
+        ("a.xml", True),
+        ("a.xhtml", True),
+        ("a.svg", True),
+        ("a.txt", False),
+        ("a.svg.txt", False),
+        ("a.js", False),
+    ],
+)
+def test_select_jinja_autoescape(app, name, expect):
+    assert app.select_jinja_autoescape(name) is expect
+
+
+def test_svg_template_escaping(app, req_ctx):
+    app.jinja_loader = DictLoader({"image.svg": "<svg>{{ text }}</svg>"})
+    rv = flask.render_template("image.svg", text="<script>&</script>")
+    assert rv == "<svg>&lt;script&gt;&amp;&lt;/script&gt;</svg>"
+
+
+def test_template_folder_pathlike(tmp_path):
+    (tmp_path / "templates").mkdir()
+    (tmp_path / "templates" / "hello.html").write_text("Hello {{ name }}")
+    app = flask.Flask(
+        "pathapp", root_path=str(tmp_path), template_folder=Path("templates")
+    )
+    with app.test_request_context():
+        assert flask.render_template("hello.html", name="<x>") == "Hello &lt;x&gt;"
+
+    bp = flask.Blueprint(
+        "bp", "pathapp", root_path=str(tmp_path), template_folder=Path("templates")
+    )
+    assert bp.jinja_loader is not None
 
 
 def test_macros(app, req_ctx):

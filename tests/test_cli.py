@@ -841,6 +841,50 @@ def test_run_exclude_patterns_from_env(monkeypatch, runner):
     assert calls[0][1]["exclude_patterns"] == ["*.tmp"]
 
 
+@pytest.mark.parametrize(
+    ("args", "env", "expect"),
+    [
+        ([], {}, False),
+        (["--debug"], {}, True),
+        (["--no-debug"], {"FLASK_DEBUG": "1"}, False),
+        ([], {"FLASK_DEBUG": "1"}, True),
+    ],
+)
+def test_run_debug_option(monkeypatch, runner, args, env, expect):
+    monkeypatch.delenv("FLASK_DEBUG", raising=False)
+    calls = _capture_run_simple(monkeypatch)
+    loaded = []
+
+    def create_app():
+        app = Flask("testapp")
+        loaded.append(app)
+        return app
+
+    result = runner.invoke(
+        run_command, args, obj=ScriptInfo(create_app=create_app), env=env
+    )
+    assert result.exit_code == 0, result.output
+    assert f" * Debug mode: {'on' if expect else 'off'}" in result.output
+    assert loaded[0].debug is expect
+    assert calls[0][1]["use_reloader"] is expect
+    assert calls[0][1]["use_debugger"] is expect
+
+
+def test_run_debug_option_in_help(runner):
+    result = runner.invoke(run_command, ["--help"])
+    assert result.exit_code == 0
+    assert "--debug / --no-debug" in result.output
+
+
+def test_run_debug_via_flask_group(monkeypatch, runner):
+    monkeypatch.delenv("FLASK_DEBUG", raising=False)
+    calls = _capture_run_simple(monkeypatch)
+    cli = FlaskGroup(create_app=lambda: Flask("testapp"))
+    result = runner.invoke(cli, ["run", "--debug"])
+    assert result.exit_code == 0, result.output
+    assert calls[0][1]["use_debugger"] is True
+
+
 def test_run_no_loading_mode_option(monkeypatch, runner):
     calls = _capture_run_simple(monkeypatch)
     obj = ScriptInfo(create_app=lambda: Flask("testapp"))

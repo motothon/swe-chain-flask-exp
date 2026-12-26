@@ -958,6 +958,9 @@ def run_command(
     The reloader and debugger are enabled by default with the
     '--debug' option.
 
+    .. versionchanged:: 2.2.3
+        Added the ``--debug/--no-debug`` option.
+
     .. versionchanged:: 2.2
         The ``--eager-loading/--lazy-loading`` option was removed. The
         app is always loaded when the command starts.
@@ -1005,6 +1008,11 @@ def run_command(
         extra_files=extra_files,
         exclude_patterns=exclude_patterns,
     )
+
+
+# The "--debug" option is documented for "flask run", accept it there
+# as well as on the group.
+run_command.params.insert(0, _debug_option)
 
 
 @click.command("shell", short_help="Run a shell in the app context.")

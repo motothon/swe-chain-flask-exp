@@ -474,7 +474,7 @@ Here is a basic introduction to how the :class:`~markupsafe.Markup` class works:
 
    Autoescaping is no longer enabled for all templates.  The following
    extensions for templates trigger autoescaping: ``.html``, ``.htm``,
-   ``.xml``, ``.xhtml``.  Templates loaded from a string will have
+   ``.xml``, ``.xhtml``, ``.svg``.  Templates loaded from a string will have
    autoescaping disabled.
 
 .. [#] Unsure what that :class:`~flask.g` object is? It's something in which

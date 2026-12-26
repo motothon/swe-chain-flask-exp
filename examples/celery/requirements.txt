@@ -1,0 +1,2 @@
+flask>=2.2.2
+celery[redis]>=5.2.7
