@@ -2,6 +2,7 @@
 # its Revised BSD License. Copyright © 2015 CERN.
 import os
 import ssl
+import subprocess
 import sys
 import threading
 import types
@@ -13,11 +14,11 @@ import pytest
 from _pytest.monkeypatch import notset
 from click.testing import CliRunner
 
+import flask
 from flask import Blueprint
 from flask import current_app
 from flask import Flask
 from flask.cli import AppGroup
-from flask.cli import dotenv
 from flask.cli import find_best_app
 from flask.cli import FlaskGroup
 from flask.cli import get_version
@@ -29,6 +30,11 @@ from flask.cli import prepare_import
 from flask.cli import run_command
 from flask.cli import ScriptInfo
 from flask.cli import with_appcontext
+
+try:
+    import dotenv
+except ImportError:
+    dotenv = None
 
 cwd = os.getcwd()
 test_path = os.path.abspath(os.path.join(os.path.dirname(__file__), "test_apps"))
@@ -653,7 +659,7 @@ def test_dotenv_path(monkeypatch, dotenv_dir):
 
 
 def test_dotenv_optional(monkeypatch):
-    monkeypatch.setattr("flask.cli.dotenv", None)
+    monkeypatch.setitem(sys.modules, "dotenv", None)
     monkeypatch.chdir(test_path)
     load_dotenv()
     assert "FOO" not in os.environ
@@ -725,7 +731,7 @@ def test_run_cert_import(monkeypatch):
 
 
 def test_run_cert_no_ssl(monkeypatch):
-    monkeypatch.setattr("flask.cli.ssl", None)
+    monkeypatch.setitem(sys.modules, "ssl", None)
     with pytest.raises(click.BadParameter):
         run_command.make_context("run", ["--cert", "not_here"])
 
@@ -904,3 +910,53 @@ def test_importlib_metadata_required_before_python_3_10(python_version, required
     assert req.marker.evaluate(env) is required
     assert "3.6.0" in req.specifier
     assert "3.5.0" not in req.specifier
+
+
+def _run_python(code):
+    src = os.path.dirname(os.path.dirname(flask.__file__))
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join([src, env.get("PYTHONPATH", "")])
+    subprocess.run([sys.executable, "-c", code], check=True, env=env)
+
+
+def test_optional_cli_dependencies_loaded_lazily():
+    """Importing the CLI and running a command that doesn't use dotenv,
+    TLS, or plugins works when those optional modules are unavailable.
+    """
+    code = """
+import sys
+for name in ("dotenv", "ssl", "cryptography", "importlib_metadata"):
+    sys.modules[name] = None
+
+import click
+from click.testing import CliRunner
+from flask import Flask
+from flask.cli import FlaskGroup, ScriptInfo, run_command
+
+app = Flask("lazy")
+cli = FlaskGroup(create_app=lambda: app, load_dotenv=False)
+
+@cli.command()
+def hello():
+    click.echo("hello")
+
+result = CliRunner().invoke(cli, ["hello"], obj=ScriptInfo(create_app=lambda: app))
+assert result.exit_code == 0, result.output
+assert "hello" in result.output
+run_command.make_context("run", [])
+"""
+    _run_python(code)
+
+
+@need_dotenv
+def test_import_cli_does_not_load_dotenv():
+    _run_python("import sys, flask.cli; assert 'dotenv' not in sys.modules")
+
+
+def test_dotenv_optional_tip_with_env_file(monkeypatch, tmp_path, capsys):
+    monkeypatch.setitem(sys.modules, "dotenv", None)
+    (tmp_path / ".env").write_text("FOO=bar\n")
+    monkeypatch.chdir(tmp_path)
+    assert load_dotenv() is False
+    assert "pip install python-dotenv" in capsys.readouterr().err
+    assert "FOO" not in os.environ

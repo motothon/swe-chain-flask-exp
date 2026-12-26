@@ -119,3 +119,38 @@ def test_egg_installed_paths(install_egg, modules_tmpdir, modules_tmpdir_prefix)
     finally:
         if "site_egg" in sys.modules:
             del sys.modules["site_egg"]
+
+
+def test_namespace_package_paths_across_locations(
+    modules_tmpdir, monkeypatch, purge_module
+):
+    for side in ("one", "two"):
+        root = modules_tmpdir.mkdir(f"project-{side}")
+        pkg = root.mkdir("ns_instance").mkdir(f"pkg_{side}")
+        pkg.join("__init__.py").write("import flask\napp = flask.Flask(__name__)\n")
+        monkeypatch.syspath_prepend(str(root))
+        purge_module(f"ns_instance.pkg_{side}")
+
+    purge_module("ns_instance")
+    import ns_instance.pkg_one
+    import ns_instance.pkg_two
+
+    assert ns_instance.pkg_one.app.instance_path == str(
+        modules_tmpdir.join("project-one").join("instance")
+    )
+    assert ns_instance.pkg_two.app.instance_path == str(
+        modules_tmpdir.join("project-two").join("instance")
+    )
+
+
+def test_sibling_of_prefix_is_not_installed(modules_tmpdir, monkeypatch, purge_module):
+    prefix = modules_tmpdir.mkdir("env")
+    sibling = modules_tmpdir.mkdir("env2")
+    sibling.join("sibling_app.py").write("import flask\napp = flask.Flask(__name__)\n")
+    monkeypatch.syspath_prepend(str(sibling))
+    monkeypatch.setattr("sys.prefix", str(prefix))
+    purge_module("sibling_app")
+
+    import sibling_app
+
+    assert sibling_app.app.instance_path == str(sibling.join("instance"))

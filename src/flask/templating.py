@@ -7,6 +7,7 @@ from jinja2 import TemplateNotFound
 
 from .globals import _app_ctx_stack
 from .globals import _request_ctx_stack
+from .globals import current_app
 from .signals import before_render_template
 from .signals import template_rendered
 
@@ -142,12 +143,10 @@ def render_template(
     :param context: the variables that should be available in the
                     context of the template.
     """
-    ctx = _app_ctx_stack.top
-    ctx.app.update_template_context(context)
+    app = current_app._get_current_object()  # type: ignore[attr-defined]
+    app.update_template_context(context)
     return _render(
-        ctx.app.jinja_env.get_or_select_template(template_name_or_list),
-        context,
-        ctx.app,
+        app.jinja_env.get_or_select_template(template_name_or_list), context, app
     )
 
 
@@ -160,6 +159,6 @@ def render_template_string(source: str, **context: t.Any) -> str:
     :param context: the variables that should be available in the
                     context of the template.
     """
-    ctx = _app_ctx_stack.top
-    ctx.app.update_template_context(context)
-    return _render(ctx.app.jinja_env.from_string(source), context, ctx.app)
+    app = current_app._get_current_object()  # type: ignore[attr-defined]
+    app.update_template_context(context)
+    return _render(app.jinja_env.from_string(source), context, app)

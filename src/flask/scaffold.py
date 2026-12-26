@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import pathlib
 import pkgutil
 import sys
 import typing as t
@@ -454,7 +455,7 @@ class Scaffold:
         view_func: t.Optional[t.Callable] = None,
         provide_automatic_options: t.Optional[bool] = None,
         **options: t.Any,
-    ) -> t.Callable:
+    ) -> None:
         """Register a rule for routing incoming requests and building
         URLs. The :meth:`route` decorator is a shortcut to call this
         with the ``view_func`` argument. These are equivalent:
@@ -779,8 +780,19 @@ def _matching_loader_thinks_module_is_package(loader, mod_name):
     )
 
 
-def _find_package_path(root_mod_name):
+def _path_is_relative_to(path: pathlib.PurePath, base: str) -> bool:
+    # Path.is_relative_to doesn't exist until Python 3.9
+    try:
+        path.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
+def _find_package_path(import_name):
     """Find the path that contains the package or module."""
+    root_mod_name, _, _ = import_name.partition(".")
+
     try:
         spec = importlib.util.find_spec(root_mod_name)
 
@@ -796,7 +808,36 @@ def _find_package_path(root_mod_name):
     else:
         # namespace package
         if spec.origin in {"namespace", None}:
-            return os.path.dirname(next(iter(spec.submodule_search_locations)))
+            # The namespace may span several locations. Choose the one
+            # that holds the imported module.
+            locations = spec.submodule_search_locations
+
+            package_path = None
+
+            try:
+                package_spec = importlib.util.find_spec(import_name)
+
+                if package_spec is None:
+                    pass
+                elif package_spec.submodule_search_locations:
+                    # ValueError if the locations are on different drives
+                    package_path = os.path.commonpath(
+                        package_spec.submodule_search_locations
+                    )
+                elif package_spec.has_location:
+                    package_path = package_spec.origin
+            except (ImportError, ValueError):
+                pass
+
+            if package_path is not None:
+                pure_path = pathlib.PurePath(package_path)
+                matches = [
+                    loc for loc in locations if _path_is_relative_to(pure_path, loc)
+                ]
+                if matches:
+                    return os.path.dirname(matches[0])
+
+            return os.path.dirname(next(iter(locations)))
         # a package (with __init__.py)
         elif spec.submodule_search_locations:
             return os.path.dirname(os.path.dirname(spec.origin))
@@ -844,12 +885,11 @@ def find_package(import_name: str):
     for import. If the package is not installed, it's assumed that the
     package was imported from the current working directory.
     """
-    root_mod_name, _, _ = import_name.partition(".")
-    package_path = _find_package_path(root_mod_name)
+    package_path = _find_package_path(import_name)
     py_prefix = os.path.abspath(sys.prefix)
 
     # installed to the system
-    if package_path.startswith(py_prefix):
+    if _path_is_relative_to(pathlib.PurePath(package_path), py_prefix):
         return py_prefix, package_path
 
     site_parent, site_folder = os.path.split(package_path)

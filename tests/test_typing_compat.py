@@ -359,3 +359,43 @@ def test_context_exit_typing_allows_clean_exit():
         assert flask.request.path == "/x"
 
     assert not flask.has_app_context()
+
+
+def test_after_request_typing_accepts_any_response_class():
+    from flask.typing import AfterRequestCallable
+
+    (param,), _ = AfterRequestCallable.__args__[:-1], AfterRequestCallable.__args__[-1]
+    assert param is t.Any
+
+    for owner, name in [
+        (Scaffold, "after_request"),
+        (flask.Blueprint, "after_app_request"),
+    ]:
+        assert _hints(getattr(owner, name))["f"].__bound__ == AfterRequestCallable
+
+
+def test_after_this_request_preserves_type(app, client):
+    hints = _hints(flask.after_this_request)
+    assert isinstance(hints["f"], t.TypeVar)
+    assert hints["return"] is hints["f"]
+
+    class MyResponse(flask.Response):
+        pass
+
+    app.response_class = MyResponse
+
+    @app.route("/")
+    def index():
+        def hook(response: MyResponse) -> MyResponse:
+            response.headers["X-Hook"] = type(response).__name__
+            return response
+
+        assert flask.after_this_request(hook) is hook
+        return "ok"
+
+    assert client.get("/").headers["X-Hook"] == "MyResponse"
+
+
+@pytest.mark.parametrize("owner", [Scaffold, flask.Flask, flask.Blueprint])
+def test_add_url_rule_typed_as_returning_none(owner):
+    assert _hints(owner.add_url_rule)["return"] is type(None)

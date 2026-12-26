@@ -34,7 +34,8 @@ ResponseReturnValue = t.Union[
 ]
 
 AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints are named
-AfterRequestCallable = t.Callable[["Response"], "Response"]
+# Takes Any so hooks may annotate a custom response class.
+AfterRequestCallable = t.Callable[[t.Any], "Response"]
 BeforeFirstRequestCallable = t.Callable[[], None]
 BeforeRequestCallable = t.Callable[[], t.Optional[ResponseReturnValue]]
 # This should take Exception, but that either breaks typing the argument
