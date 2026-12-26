@@ -287,8 +287,11 @@ def test_json_encoder_decoder_deprecated(app, client):
                 return X(obj["_foo"])
             return obj
 
-    app.json_encoder = MyEncoder
-    app.json_decoder = MyDecoder
+    with pytest.deprecated_call(match="json_encoder"):
+        app.json_encoder = MyEncoder
+
+    with pytest.deprecated_call(match="json_decoder"):
+        app.json_decoder = MyDecoder
 
     @app.route("/", methods=["POST"])
     def index():
@@ -329,8 +332,12 @@ def test_blueprint_json_customization(app, client):
             return obj
 
     bp = flask.Blueprint("bp", __name__)
-    bp.json_encoder = MyEncoder
-    bp.json_decoder = MyDecoder
+
+    with pytest.deprecated_call(match="json_encoder"):
+        bp.json_encoder = MyEncoder
+
+    with pytest.deprecated_call(match="json_decoder"):
+        bp.json_decoder = MyDecoder
 
     @bp.route("/bp", methods=["POST"])
     def index():
@@ -530,9 +537,13 @@ def test_custom_decoder_still_used(app, client):
             kwargs["object_hook"] = lambda d: {"custom": d}
             super().__init__(*args, **kwargs)
 
-    app.json_decoder = Decoder
+    with pytest.deprecated_call(match="json_decoder"):
+        app.json_decoder = Decoder
+
     bp = flask.Blueprint("bp", __name__)
-    bp.json_decoder = flask.json.JSONDecoder
+
+    with pytest.deprecated_call(match="json_decoder"):
+        bp.json_decoder = flask.json.JSONDecoder
 
     @app.route("/app", methods=["POST"])
     def app_view():
@@ -554,6 +565,120 @@ def test_custom_decoder_still_used(app, client):
         rv = client.post("/bp", json={"a": 1})
 
     assert json.loads(rv.data) == {"a": 1}
+
+
+@pytest.mark.parametrize("kind", ["encoder", "decoder"])
+def test_app_json_class_default_accessible(app, kind):
+    """Legacy extensions read ``app.json_encoder`` / ``app.json_decoder``
+    even when the app never customized them; they get the default
+    class with a deprecation warning."""
+    expect = getattr(flask.json, f"JSON{kind.capitalize()}")
+
+    with pytest.deprecated_call(match=f"json_{kind}"):
+        assert getattr(app, f"json_{kind}") is expect
+
+
+@pytest.mark.parametrize("kind", ["encoder", "decoder"])
+def test_blueprint_json_class_default_none(kind):
+    bp = flask.Blueprint("bp", __name__)
+
+    with pytest.deprecated_call(match=f"json_{kind}"):
+        assert getattr(bp, f"json_{kind}") is None
+
+
+@pytest.mark.parametrize("kind", ["encoder", "decoder"])
+def test_json_class_assign_and_read_back(app, kind):
+    base = getattr(flask.json, f"JSON{kind.capitalize()}")
+    custom = type("Custom", (base,), {})
+    bp = flask.Blueprint("bp", __name__)
+
+    for obj in (app, bp):
+        with pytest.deprecated_call(match=f"json_{kind}"):
+            setattr(obj, f"json_{kind}", custom)
+
+        with pytest.deprecated_call(match=f"json_{kind}"):
+            assert getattr(obj, f"json_{kind}") is custom
+
+    # Resetting the app value to None falls back to the default class.
+    with pytest.deprecated_call(match=f"json_{kind}"):
+        setattr(app, f"json_{kind}", None)
+
+    with pytest.deprecated_call(match=f"json_{kind}"):
+        assert getattr(app, f"json_{kind}") is base
+
+
+def test_reading_default_class_does_not_change_behavior(app, client):
+    """Reading the deprecated attributes must not make the provider
+    treat the default class as a customization (no warnings when
+    dumping/loading, provider ``default`` still used)."""
+    with pytest.deprecated_call():
+        app.json_encoder
+        app.json_decoder
+
+    @app.route("/", methods=["POST"])
+    def index():
+        return flask.jsonify(flask.request.get_json())
+
+    # filterwarnings=error: any deprecation warning here fails the test.
+    rv = client.post("/", json={"a": 1})
+    assert rv.get_json() == {"a": 1}
+
+    with app.app_context():
+        assert flask.json.dumps(uuid.UUID(int=0)) == (
+            '"00000000-0000-0000-0000-000000000000"'
+        )
+
+
+def test_app_encoder_used_when_blueprint_not_customized(app, client):
+    class Encoder(flask.json.JSONEncoder):
+        def default(self, o):
+            if isinstance(o, set):
+                return sorted(o)
+            return super().default(o)
+
+    with pytest.deprecated_call():
+        app.json_encoder = Encoder
+
+    bp = flask.Blueprint("bp", __name__)
+
+    @bp.route("/bp")
+    def bp_view():
+        return flask.json.dumps({1, 2})
+
+    app.register_blueprint(bp)
+
+    with pytest.deprecated_call(match="json_encoder"):
+        rv = client.get("/bp")
+
+    assert rv.data == b"[1, 2]"
+
+
+def test_subclass_class_attribute_encoder():
+    """``class MyFlask(Flask): json_encoder = ...`` keeps working."""
+
+    class Encoder(flask.json.JSONEncoder):
+        def default(self, o):
+            if isinstance(o, set):
+                return sorted(o)
+            return super().default(o)
+
+    class MyFlask(flask.Flask):
+        json_encoder = Encoder
+
+    app = MyFlask(__name__)
+
+    with app.app_context(), pytest.deprecated_call(match="json_encoder"):
+        assert flask.json.dumps({2, 1}) == "[1, 2]"
+
+    # An instance assignment shadows the subclass class attribute.
+    class Other(flask.json.JSONEncoder):
+        def default(self, o):
+            return "other"
+
+    app.json_encoder = Other
+
+    with app.app_context(), pytest.deprecated_call(match="json_encoder"):
+        assert flask.json.dumps({2, 1}) == '"other"'
 
 
 @pytest.mark.parametrize("func", ["dumps", "loads"])
@@ -749,7 +874,8 @@ def test_inherited_encoder_default_used(app, app_ctx):
     class ChildEncoder(BaseEncoder):
         pass
 
-    app.json_encoder = ChildEncoder
+    with pytest.deprecated_call():
+        app.json_encoder = ChildEncoder
 
     with pytest.deprecated_call():
         assert flask.json.dumps({"o": Thing()}) == '{"o": "thing"}'

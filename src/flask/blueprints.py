@@ -3,6 +3,7 @@ import typing as t
 from collections import defaultdict
 from functools import update_wrapper
 
+from .json.provider import _warn_deprecated_json_attr
 from .scaffold import _endpoint_from_view_func
 from .scaffold import _sentinel
 from .scaffold import Scaffold
@@ -22,8 +23,10 @@ from .typing import TemplateFilterCallable
 from .typing import TemplateGlobalCallable
 from .typing import TemplateTestCallable
 
-if t.TYPE_CHECKING:
+if t.TYPE_CHECKING:  # pragma: no cover
     from .app import Flask
+    from .json import JSONDecoder
+    from .json import JSONEncoder
 
 DeferredSetupFunction = t.Callable[["BlueprintSetupState"], t.Callable]
 
@@ -167,20 +170,44 @@ class Blueprint(Scaffold):
 
     _got_registered_once = False
 
-    #: Blueprint local JSON encoder class to use. Set to ``None`` to use
-    #: the app's :class:`~flask.Flask.json_encoder`.
-    #:
-    #: .. deprecated:: 2.2
-    #:     Will be removed in Flask 2.3. Customize
-    #:     :attr:`app.json <flask.Flask.json>` instead.
-    json_encoder = None
-    #: Blueprint local JSON decoder class to use. Set to ``None`` to use
-    #: the app's :class:`~flask.Flask.json_decoder`.
-    #:
-    #: .. deprecated:: 2.2
-    #:     Will be removed in Flask 2.3. Customize
-    #:     :attr:`app.json <flask.Flask.json>` instead.
-    json_decoder = None
+    # Storage for the deprecated ``json_encoder`` / ``json_decoder``
+    # properties. ``None`` means use the app's value.
+    _json_encoder: t.Optional[t.Type["JSONEncoder"]] = None
+    _json_decoder: t.Optional[t.Type["JSONDecoder"]] = None
+
+    @property
+    def json_encoder(self) -> t.Optional[t.Type["JSONEncoder"]]:
+        """Blueprint local JSON encoder class to use. Set to ``None`` to
+        use the app's :attr:`~flask.Flask.json_encoder`.
+
+        .. deprecated:: 2.2
+            Will be removed in Flask 2.3. Customize
+            :attr:`app.json <flask.Flask.json>` instead.
+        """
+        _warn_deprecated_json_attr("encoder")
+        return self._json_encoder
+
+    @json_encoder.setter
+    def json_encoder(self, value: t.Optional[t.Type["JSONEncoder"]]) -> None:
+        _warn_deprecated_json_attr("encoder")
+        self._json_encoder = value
+
+    @property
+    def json_decoder(self) -> t.Optional[t.Type["JSONDecoder"]]:
+        """Blueprint local JSON decoder class to use. Set to ``None`` to
+        use the app's :attr:`~flask.Flask.json_decoder`.
+
+        .. deprecated:: 2.2
+            Will be removed in Flask 2.3. Customize
+            :attr:`app.json <flask.Flask.json>` instead.
+        """
+        _warn_deprecated_json_attr("decoder")
+        return self._json_decoder
+
+    @json_decoder.setter
+    def json_decoder(self, value: t.Optional[t.Type["JSONDecoder"]]) -> None:
+        _warn_deprecated_json_attr("decoder")
+        self._json_decoder = value
 
     def __init__(
         self,

@@ -137,6 +137,46 @@ def _warn_deprecated_config(key: str, replacement: str) -> None:
     )
 
 
+def _warn_deprecated_json_attr(kind: str) -> None:
+    import warnings
+
+    warnings.warn(
+        f"'json_{kind}' is deprecated and will be removed in Flask 2.3."
+        " Customize 'app.json_provider_class' or 'app.json' instead.",
+        DeprecationWarning,
+        stacklevel=3,
+    )
+
+
+def _get_custom_json_class(obj: t.Any, kind: str) -> t.Any:
+    """Get the customized ``json_encoder`` / ``json_decoder`` class of
+    an app or blueprint without triggering the deprecation warning of
+    the property. Returns ``None`` if it was not customized. A plain
+    class attribute set by a subclass (overriding the property) is
+    honored too.
+    """
+    name = f"json_{kind}"
+    instance_attrs = getattr(obj, "__dict__", {})
+
+    # A subclass class attribute hides the property, so assignments on
+    # the instance land in the instance dict and take precedence.
+    if name in instance_attrs:
+        return instance_attrs[name]
+
+    # ``obj.__class__`` rather than ``type(obj)``: the provider holds the
+    # app as a ``weakref.proxy``.
+    for klass in obj.__class__.__mro__:
+        if name in klass.__dict__:
+            value = klass.__dict__[name]
+
+            if isinstance(value, property):
+                break
+
+            return value
+
+    return getattr(obj, f"_{name}", None)
+
+
 def _warn_deprecated_class(kind: str) -> None:
     import warnings
 
@@ -205,11 +245,14 @@ class DefaultJSONProvider(JSONProvider):
         :param obj: The data to serialize.
         :param kwargs: Passed to :func:`json.dumps`.
         """
-        cls = self._app.json_encoder
+        cls = _get_custom_json_class(self._app, "encoder")
         bp = self._app.blueprints.get(request.blueprint) if request else None
 
-        if bp is not None and bp.json_encoder is not None:
-            cls = bp.json_encoder
+        if bp is not None:
+            bp_cls = _get_custom_json_class(bp, "encoder")
+
+            if bp_cls is not None:
+                cls = bp_cls
 
         if cls is not None:
             _warn_deprecated_class("encoder")
@@ -245,11 +288,14 @@ class DefaultJSONProvider(JSONProvider):
         :param s: Text or UTF-8 bytes.
         :param kwargs: Passed to :func:`json.loads`.
         """
-        cls = self._app.json_decoder
+        cls = _get_custom_json_class(self._app, "decoder")
         bp = self._app.blueprints.get(request.blueprint) if request else None
 
-        if bp is not None and bp.json_decoder is not None:
-            cls = bp.json_decoder
+        if bp is not None:
+            bp_cls = _get_custom_json_class(bp, "decoder")
+
+            if bp_cls is not None:
+                cls = bp_cls
 
         if cls is not None:
             _warn_deprecated_class("decoder")

@@ -1,5 +1,16 @@
 .. currentmodule:: flask
 
+Version 2.2.1
+-------------
+
+Unreleased
+
+-   Setting or accessing ``json_encoder`` or ``json_decoder`` raises a
+    deprecation warning. Reading ``app.json_encoder`` or
+    ``app.json_decoder`` returns the default class if it was not
+    customized, so extensions that use them keep working.
+
+
 Version 2.2.0
 -------------
 

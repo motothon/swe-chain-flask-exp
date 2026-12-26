@@ -36,8 +36,6 @@ from .typing import URLValuePreprocessorCallable
 
 if t.TYPE_CHECKING:  # pragma: no cover
     from .wrappers import Response
-    from .json import JSONDecoder
-    from .json import JSONEncoder
 
 # a singleton sentinel value for parameter defaults
 _sentinel = object()
@@ -81,20 +79,6 @@ class Scaffold:
     name: str
     _static_folder: t.Optional[str] = None
     _static_url_path: t.Optional[str] = None
-
-    #: JSON encoder class used by :func:`flask.json.dumps`. If a
-    #: blueprint sets this, it will be used instead of the app's value.
-    #:
-    #: .. deprecated:: 2.2
-    #:      Will be removed in Flask 2.3.
-    json_encoder: t.Optional[t.Type["JSONEncoder"]] = None
-
-    #: JSON decoder class used by :func:`flask.json.loads`. If a
-    #: blueprint sets this, it will be used instead of the app's value.
-    #:
-    #: .. deprecated:: 2.2
-    #:      Will be removed in Flask 2.3.
-    json_decoder: t.Optional[t.Type["JSONDecoder"]] = None
 
     def __init__(
         self,

@@ -49,6 +49,7 @@ from .helpers import get_flashed_messages
 from .helpers import get_load_dotenv
 from .helpers import locked_cached_property
 from .helpers import url_for
+from .json.provider import _warn_deprecated_json_attr
 from .json.provider import DefaultJSONProvider
 from .json.provider import JSONProvider
 from .logging import create_logger
@@ -276,26 +277,6 @@ class Flask(Scaffold):
         "PERMANENT_SESSION_LIFETIME", get_converter=_make_timedelta
     )
 
-    #: The JSON encoder class to use. Defaults to ``None``, which uses
-    #: :attr:`json` (the app's JSON provider).
-    #:
-    #: .. deprecated:: 2.2
-    #:     Will be removed in Flask 2.3. Customize
-    #:     :attr:`json_provider_class` instead.
-    #:
-    #: .. versionadded:: 0.10
-    json_encoder: t.Optional[t.Type[json.JSONEncoder]] = None  # type: ignore[assignment]
-
-    #: The JSON decoder class to use. Defaults to ``None``, which uses
-    #: :attr:`json` (the app's JSON provider).
-    #:
-    #: .. deprecated:: 2.2
-    #:     Will be removed in Flask 2.3. Customize
-    #:     :attr:`json_provider_class` instead.
-    #:
-    #: .. versionadded:: 0.10
-    json_decoder: t.Optional[t.Type[json.JSONDecoder]] = None  # type: ignore[assignment]
-
     #: A subclass of :class:`~flask.json.provider.JSONProvider`. An
     #: instance is created and assigned to :attr:`app.json` when creating
     #: the app.
@@ -306,6 +287,11 @@ class Flask(Scaffold):
     #:
     #: .. versionadded:: 2.2
     json_provider_class: t.Type[JSONProvider] = DefaultJSONProvider
+
+    # Storage for the deprecated ``json_encoder`` / ``json_decoder``
+    # properties. ``None`` means not customized.
+    _json_encoder: t.Optional[t.Type[json.JSONEncoder]] = None
+    _json_decoder: t.Optional[t.Type[json.JSONDecoder]] = None
 
     #: The class used to create the :attr:`aborter` object that
     #: :func:`flask.abort` uses to raise HTTP errors.
@@ -583,6 +569,52 @@ class Flask(Scaffold):
                 return "__main__"
             return os.path.splitext(os.path.basename(fn))[0]
         return self.import_name
+
+    @property
+    def json_encoder(self) -> t.Type[json.JSONEncoder]:
+        """The JSON encoder class to use. Defaults to
+        :class:`~flask.json.JSONEncoder`.
+
+        .. deprecated:: 2.2
+            Will be removed in Flask 2.3. Customize
+            :attr:`json_provider_class` instead.
+
+        .. versionadded:: 0.10
+        """
+        _warn_deprecated_json_attr("encoder")
+
+        if self._json_encoder is None:
+            return json.JSONEncoder
+
+        return self._json_encoder
+
+    @json_encoder.setter
+    def json_encoder(self, value: t.Optional[t.Type[json.JSONEncoder]]) -> None:
+        _warn_deprecated_json_attr("encoder")
+        self._json_encoder = value
+
+    @property
+    def json_decoder(self) -> t.Type[json.JSONDecoder]:
+        """The JSON decoder class to use. Defaults to
+        :class:`~flask.json.JSONDecoder`.
+
+        .. deprecated:: 2.2
+            Will be removed in Flask 2.3. Customize
+            :attr:`json_provider_class` instead.
+
+        .. versionadded:: 0.10
+        """
+        _warn_deprecated_json_attr("decoder")
+
+        if self._json_decoder is None:
+            return json.JSONDecoder
+
+        return self._json_decoder
+
+    @json_decoder.setter
+    def json_decoder(self, value: t.Optional[t.Type[json.JSONDecoder]]) -> None:
+        _warn_deprecated_json_attr("decoder")
+        self._json_decoder = value
 
     @property
     def propagate_exceptions(self) -> bool:
