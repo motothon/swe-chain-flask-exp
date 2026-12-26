@@ -633,7 +633,7 @@ def test_session_vary_cookie_on_clear(app, client):
     assert rv.headers.get_all("Vary") == ["Cookie"]
 
 
-def test_session_vary_cookie_only_when_accessed(app, client):
+def test_session_vary_cookie_on_refresh(app, client):
     app.config["SESSION_REFRESH_EACH_REQUEST"] = True
 
     @app.route("/login")
@@ -652,9 +652,10 @@ def test_session_vary_cookie_only_when_accessed(app, client):
 
     client.get("/login")
     rv = client.get("/untouched")
-    # The cookie is refreshed, but the view didn't access the session.
+    # The view didn't access the session, but the refreshed cookie is
+    # user-specific, so caches must still vary on it.
     assert "session=" in rv.headers["Set-Cookie"]
-    assert "Vary" not in rv.headers
+    assert rv.headers.get_all("Vary") == ["Cookie"]
 
     rv = client.get("/read")
     assert "session=" in rv.headers["Set-Cookie"]

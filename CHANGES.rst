@@ -1,5 +1,15 @@
 .. currentmodule:: flask
 
+Version 2.3.2
+-------------
+
+Unreleased
+
+-   Set ``Vary: Cookie`` header when the session is accessed, modified, refreshed,
+    or cleared.
+-   Update Werkzeug requirement to >=2.3.3 to apply recent bug fixes.
+
+
 Version 2.2.5
 -------------
 

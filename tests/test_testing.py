@@ -618,19 +618,13 @@ class _Werkzeug23CookieClient(FlaskClient):
             self._cookies[name] = rest.partition(";")[0]
 
 
-class _Werkzeug230Client(_Werkzeug23CookieClient):
-    def _update_cookies_from_response(self, server_name, headers):
-        self._store(headers)
-
-
 class _Werkzeug233Client(_Werkzeug23CookieClient):
     def _update_cookies_from_response(self, server_name, path, headers):
         self._store(headers)
 
 
-@pytest.mark.parametrize("client_class", [_Werkzeug230Client, _Werkzeug233Client])
-def test_session_transaction_werkzeug_23_cookie_api(app, client_class):
-    app.test_client_class = client_class
+def test_session_transaction_werkzeug_233_cookie_api(app):
+    app.test_client_class = _Werkzeug233Client
     client = app.test_client()
 
     @app.route("/")
@@ -643,6 +637,16 @@ def test_session_transaction_werkzeug_23_cookie_api(app, client_class):
     assert client._cookies
     with client.session_transaction() as sess:
         assert sess["value"] == "42"
+
+
+def test_session_transaction_werkzeug_233_cookies_disabled(app):
+    app.test_client_class = _Werkzeug233Client
+    client = app.test_client()
+    client._cookies = None
+
+    with pytest.raises(TypeError, match="cookies"):
+        with client.session_transaction():
+            pass
 
 
 def test_response_cookie_sent_on_next_request(app, client):

@@ -46,7 +46,7 @@ def test_requires_python(project):
 @pytest.mark.parametrize(
     ("name", "floor", "below"),
     [
-        ("werkzeug", "2.3.0", "2.2.3"),
+        ("werkzeug", "2.3.3", "2.3.2"),
         ("jinja2", "3.1.2", "3.1.1"),
         ("itsdangerous", "2.1.2", "2.1.1"),
         ("click", "8.1.3", "8.1.2"),
