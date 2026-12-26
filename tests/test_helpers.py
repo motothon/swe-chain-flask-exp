@@ -98,6 +98,44 @@ class TestSendfile:
         assert rv.data.strip() == b"Hello Subdomain"
         rv.close()
 
+    def test_send_from_directory_filename_deprecated(self, app, req_ctx):
+        app.root_path = os.path.join(
+            os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
+        )
+
+        with pytest.deprecated_call():
+            rv = flask.send_from_directory("static", filename="hello.txt")
+
+        rv.direct_passthrough = False
+        assert rv.data.strip() == b"Hello Subdomain"
+        rv.close()
+
+    def test_send_from_directory_path_keyword(self, app, req_ctx, recwarn):
+        app.root_path = os.path.join(
+            os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
+        )
+        rv = flask.send_from_directory("static", path="hello.txt")
+        rv.direct_passthrough = False
+        assert rv.data.strip() == b"Hello Subdomain"
+        rv.close()
+        assert not [w for w in recwarn if w.category is DeprecationWarning]
+
+    def test_send_from_directory_missing_path(self, app, req_ctx):
+        with pytest.raises(TypeError):
+            flask.send_from_directory("static")
+
+
+class TestStreamWithContextIterator:
+    def test_plain_iterator(self, app, client):
+        @app.route("/")
+        def index():
+            flask.request.environ["x"] = "y"
+            return flask.Response(
+                flask.stream_with_context(iter(["a", flask.request.environ["x"]]))
+            )
+
+        assert client.get("/").data == b"ay"
+
 
 class TestUrlFor:
     def test_url_for_with_anchor(self, app, req_ctx):
