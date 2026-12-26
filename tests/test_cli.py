@@ -866,3 +866,36 @@ def test_plugin_command_discovered(monkeypatch, tmp_path):
     assert result.exit_code == 0, result.output
     assert "plugin ran" in result.output
 
+
+
+@pytest.mark.parametrize(
+    ("python_version", "required"),
+    [("3.7", True), ("3.8", True), ("3.9", True), ("3.10", False), ("3.11", False)],
+)
+def test_importlib_metadata_required_before_python_3_10(python_version, required):
+    """Python < 3.10 installs an ``importlib_metadata`` that supports
+    ``entry_points(group=...)`` (added in 3.6.0), which plugin command
+    discovery relies on. Newer Python uses the standard library only.
+    """
+    import ast
+
+    requirements = pytest.importorskip("packaging.requirements")
+    setup_py = os.path.join(os.path.dirname(__file__), os.pardir, "setup.py")
+
+    with open(setup_py) as f:
+        tree = ast.parse(f.read())
+
+    install_requires = next(
+        ast.literal_eval(kw.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        for kw in node.keywords
+        if kw.arg == "install_requires"
+    )
+    reqs = [requirements.Requirement(r) for r in install_requires]
+    req = next(r for r in reqs if r.name == "importlib-metadata")
+    env = {"python_version": python_version, "python_full_version": python_version}
+
+    assert req.marker.evaluate(env) is required
+    assert "3.6.0" in req.specifier
+    assert "3.5.0" not in req.specifier
