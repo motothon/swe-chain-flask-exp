@@ -205,9 +205,26 @@ def test_session_transactions_keep_context(app, client, req_ctx):
         assert req is flask.request._get_current_object()
 
 
+def test_session_transaction_persists_to_cookie(app, client):
+    @app.route("/")
+    def index():
+        return str(flask.session.get("foo"))
+
+    with client.session_transaction() as sess:
+        sess["foo"] = "bar"
+
+    assert client.get("/").data == b"bar"
+
+    with client.session_transaction() as sess:
+        assert sess["foo"] == "bar"
+        sess.pop("foo")
+
+    assert client.get("/").data == b"None"
+
+
 def test_session_transaction_needs_cookies(app):
     c = app.test_client(use_cookies=False)
-    with pytest.raises(RuntimeError) as e:
+    with pytest.raises(TypeError, match="Cookies are disabled") as e:
         with c.session_transaction():
             pass
     assert "cookies" in str(e.value)

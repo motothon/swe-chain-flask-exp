@@ -1,5 +1,16 @@
 .. currentmodule:: flask
 
+Version 2.2.4
+-------------
+
+Unreleased
+
+-   Update for compatibility with Werkzeug 2.3. ``session_transaction``
+    uses the client's cookie interface on Werkzeug >= 2.3, and raises a
+    ``TypeError`` instead of ``RuntimeError`` if the client was created
+    with ``use_cookies=False``. URL parsing and quoting use
+    ``urllib.parse`` instead of deprecated ``werkzeug.urls`` functions.
+
 Version 2.2.3
 -------------
 

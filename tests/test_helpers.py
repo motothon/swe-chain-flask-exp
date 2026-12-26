@@ -158,6 +158,8 @@ class TestUrlFor:
             return "42"
 
         assert flask.url_for("index", _anchor="x y") == "/#x%20y"
+        assert flask.url_for("index", _anchor="a/b?c=d&e#f") == "/#a/b?c=d&e#f"
+        assert flask.url_for("index", _anchor="\u00e9%20") == "/#%C3%A9%20"
 
     def test_url_for_with_scheme(self, app, req_ctx):
         @app.route("/")

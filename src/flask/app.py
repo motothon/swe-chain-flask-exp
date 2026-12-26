@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 import typing as t
+from urllib.parse import quote as _url_quote
 import weakref
 from collections.abc import Iterator as _abc_Iterator
 from datetime import timedelta
@@ -26,7 +27,6 @@ from werkzeug.routing import RequestRedirect
 from werkzeug.routing import RoutingException
 from werkzeug.routing import Rule
 from werkzeug.serving import is_running_from_reloader
-from werkzeug.urls import url_quote
 from werkzeug.utils import redirect as _wz_redirect
 from werkzeug.wrappers import Response as BaseResponse
 
@@ -2086,7 +2086,7 @@ class Flask(Scaffold):
             return self.handle_url_build_error(error, endpoint, values)
 
         if _anchor is not None:
-            _anchor = url_quote(_anchor, safe="%!#$&'()*+,/:;=?@")
+            _anchor = _url_quote(_anchor, safe="%!#$&'()*+,/:;=?@")
             rv = f"{rv}#{_anchor}"
 
         return rv
