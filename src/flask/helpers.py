@@ -1,5 +1,6 @@
+import importlib
+import importlib.util
 import os
-import pkgutil
 import socket
 import sys
 import typing as t
@@ -598,8 +599,21 @@ def get_root_path(import_name: str) -> str:
     if mod is not None and getattr(mod, "__file__", None) is not None:
         return os.path.dirname(os.path.abspath(mod.__file__))
 
-    # Next attempt: check the loader.
-    loader = pkgutil.get_loader(import_name)
+    # Next attempt: check the loader. Use find_spec instead of the
+    # pkgutil.get_loader API, which was removed in Python 3.12.
+    try:
+        spec = importlib.util.find_spec(import_name)
+
+        if spec is None:
+            raise ValueError
+    # ImportError: the machinery told us it does not exist
+    # ValueError: the module name was invalid, or ``__spec__`` is
+    #   ``None`` such as for ``__main__`` when run as a script or in an
+    #   interactive session.
+    except (ImportError, ValueError):
+        loader = None
+    else:
+        loader = spec.loader
 
     # Loader does not exist or we're referring to an unloaded main
     # module or a main module without path (interactive sessions), go
@@ -630,6 +644,44 @@ def get_root_path(import_name: str) -> str:
 
     # filepath is import_name.py for a module, or __init__.py for a package.
     return os.path.dirname(os.path.abspath(filepath))
+
+
+try:
+    from importlib.metadata import PackageNotFoundError as _PackageNotFoundError
+    from importlib.metadata import version as _metadata_version
+except ImportError:  # pragma: no cover
+    from importlib_metadata import (  # type: ignore[no-redef]
+        PackageNotFoundError as _PackageNotFoundError,
+    )
+    from importlib_metadata import version as _metadata_version  # type: ignore
+
+
+def _get_package_version(name: str) -> str:
+    """Return the installed version of the distribution ``name``.
+
+    Uses :mod:`importlib.metadata` rather than a module ``__version__``
+    attribute, which some dependencies no longer provide. If metadata is
+    unavailable, fall back to the module's ``__version__``, then to
+    ``"unknown"``.
+
+    :meta private:
+    """
+    try:
+        return _metadata_version(name)
+    except _PackageNotFoundError:
+        pass
+    except Exception:  # pragma: no cover - broken metadata
+        pass
+
+    mod = sys.modules.get(name)
+
+    if mod is None:
+        try:
+            mod = importlib.import_module(name)
+        except ImportError:
+            return "unknown"
+
+    return str(getattr(mod, "__version__", "unknown"))
 
 
 class locked_cached_property(werkzeug.utils.cached_property):

@@ -287,9 +287,11 @@ def test_locate_app_suppress_raise(test_apps):
 
 
 def test_get_version(test_apps, capsys):
-    from flask import __version__ as flask_version
-    from werkzeug import __version__ as werkzeug_version
+    from importlib.metadata import version
     from platform import python_version
+
+    flask_version = version("flask")
+    werkzeug_version = version("werkzeug")
 
     class MockCtx:
         resilient_parsing = False
@@ -1092,7 +1094,8 @@ def _read_pyproject():
 
 def test_pyproject_dependency_floor():
     pyproject = _read_pyproject()
-    assert '"Werkzeug>=2.3.3"' in pyproject
+    assert '"Werkzeug>=2.3.7"' in pyproject
+    assert '"Werkzeug>=2.3.3"' not in pyproject
     assert '"Jinja2>=3.1.2"' in pyproject
     assert '"itsdangerous>=2.1.2"' in pyproject
     assert '"click>=8.1.3"' in pyproject
@@ -1107,6 +1110,13 @@ def test_no_legacy_setup_files():
         assert not os.path.exists(os.path.join(root, path, "setup.py"))
         assert not os.path.exists(os.path.join(root, path, "setup.cfg"))
         assert os.path.exists(os.path.join(root, path, "pyproject.toml"))
+
+
+def test_build_backend_is_flit_core():
+    pyproject = _read_pyproject()
+    assert 'build-backend = "flit_core.buildapi"' in pyproject
+    assert 'requires = ["flit_core<4"]' in pyproject
+    assert "setuptools" not in pyproject
 
 
 def test_main_does_not_warn_about_click(monkeypatch):

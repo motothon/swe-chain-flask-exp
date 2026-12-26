@@ -1,5 +1,22 @@
 .. currentmodule:: flask
 
+Version 2.3.3
+-------------
+
+Unreleased
+
+-   Python 3.12 compatibility. Flask no longer uses ``pkgutil.get_loader``
+    to find the app root path, and gets the Flask and Werkzeug versions
+    from ``importlib.metadata`` instead of ``__version__``.
+-   Fix root and instance path detection when an app using
+    ``Flask(__name__)`` is run directly as a script, falling back to the
+    current working directory if the import spec can't be found.
+-   Config path arguments (``Config``, ``from_pyfile``, ``from_file``)
+    accept :class:`os.PathLike` objects as well as strings.
+-   Require Werkzeug >= 2.3.7.
+-   Use ``flit_core`` instead of ``setuptools`` as build backend.
+
+
 Version 2.3.2
 -------------
 

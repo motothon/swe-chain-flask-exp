@@ -1,6 +1,7 @@
+import importlib.metadata
+
 import click
 import pytest
-import werkzeug
 
 import flask
 from flask import appcontext_popped
@@ -52,7 +53,8 @@ def test_environ_base_default(app, client, app_ctx):
 
     rv = client.get("/")
     assert rv.data == b"127.0.0.1"
-    assert flask.g.user_agent == f"werkzeug/{werkzeug.__version__}"
+    werkzeug_version = importlib.metadata.version("werkzeug")
+    assert flask.g.user_agent == f"werkzeug/{werkzeug_version}"
 
 
 def test_environ_base_modified(app, client, app_ctx):

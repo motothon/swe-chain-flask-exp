@@ -14,6 +14,7 @@ from werkzeug.wrappers import Request as BaseRequest
 from .cli import ScriptInfo
 from .ctx import _restore_context
 from .globals import _cv_request
+from .helpers import _get_package_version
 from .sessions import SessionMixin
 
 if t.TYPE_CHECKING:
@@ -116,7 +117,7 @@ class FlaskClient(Client):
         self._context_stack = ExitStack()
         self.environ_base = {
             "REMOTE_ADDR": "127.0.0.1",
-            "HTTP_USER_AGENT": f"werkzeug/{werkzeug.__version__}",
+            "HTTP_USER_AGENT": f"werkzeug/{_get_package_version('werkzeug')}",
         }
 
     @contextmanager

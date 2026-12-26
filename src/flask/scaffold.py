@@ -1,7 +1,6 @@
 import importlib.util
 import os
 import pathlib
-import pkgutil
 import sys
 import typing as t
 from collections import defaultdict
@@ -761,31 +760,6 @@ def _endpoint_from_view_func(view_func: t.Callable) -> str:
     return view_func.__name__
 
 
-def _matching_loader_thinks_module_is_package(loader, mod_name):
-    """Attempt to figure out if the given name is a package or a module.
-
-    :param: loader: The loader that handled the name.
-    :param mod_name: The name of the package or module.
-    """
-    # Use loader.is_package if it's available.
-    if hasattr(loader, "is_package"):
-        return loader.is_package(mod_name)
-
-    cls = type(loader)
-
-    # NamespaceLoader doesn't implement is_package, but all names it
-    # loads must be packages.
-    if cls.__module__ == "_frozen_importlib" and cls.__name__ == "NamespaceLoader":
-        return True
-
-    # Otherwise we need to fail with an error that explains what went
-    # wrong.
-    raise AttributeError(
-        f"'{cls.__name__}.is_package()' must be implemented for PEP 302"
-        f" import hooks."
-    )
-
-
 def _path_is_relative_to(path: pathlib.PurePath, base: str) -> bool:
     # Path.is_relative_to doesn't exist until Python 3.9
     try:
@@ -810,57 +784,37 @@ def _find_package_path(import_name):
     #    - the module name is __main__
     #    - *we* raised `ValueError` due to `root_spec` being `None`
     except (ImportError, ValueError):
-        pass  # handled below
-    else:
-        # namespace package
-        if root_spec.origin in {"namespace", None}:
-            search_locations = list(root_spec.submodule_search_locations or ())
-
-            if not search_locations:
-                return os.getcwd()
-
-            submodule_path = _namespace_submodule_path(import_name)
-
-            if submodule_path is not None:
-                # Pick the namespace location that contains the submodule.
-                for location in search_locations:
-                    if _path_is_relative_to(submodule_path, location):
-                        return os.path.dirname(location)
-
-            # Otherwise pick the first location.
-            return os.path.dirname(search_locations[0])
-        # a package (with __init__.py)
-        elif root_spec.submodule_search_locations:
-            return os.path.dirname(os.path.dirname(root_spec.origin))
-        # just a normal module
-        else:
-            return os.path.dirname(root_spec.origin)
-
-    # we were unable to find the `package_path` using PEP 451 loaders
-    loader = pkgutil.get_loader(root_mod_name)
-
-    if loader is None or root_mod_name == "__main__":
-        # import name is not found, or interactive/main module
+        # Not importable (or ``__main__`` run as a script / interactive):
+        # use the current working directory. ``pkgutil.get_loader`` is
+        # not used, it was removed in Python 3.12.
         return os.getcwd()
 
-    if hasattr(loader, "get_filename"):
-        filename = loader.get_filename(root_mod_name)
-    elif hasattr(loader, "archive"):
-        # zipimporter's loader.archive points to the .egg or .zip file.
-        filename = loader.archive
+    # namespace package
+    if root_spec.origin in {"namespace", None}:
+        search_locations = list(root_spec.submodule_search_locations or ())
+
+        if not search_locations:
+            return os.getcwd()
+
+        submodule_path = _namespace_submodule_path(import_name)
+
+        if submodule_path is not None:
+            # Pick the namespace location that contains the submodule.
+            for location in search_locations:
+                if _path_is_relative_to(submodule_path, location):
+                    return os.path.dirname(location)
+
+        # Otherwise pick the first location.
+        return os.path.dirname(search_locations[0])
+    # built-in / frozen modules have no file location
+    elif not root_spec.has_location:
+        return os.getcwd()
+    # a package (with __init__.py)
+    elif root_spec.submodule_search_locations:
+        return os.path.dirname(os.path.dirname(root_spec.origin))
+    # just a normal module
     else:
-        # At least one loader is missing both get_filename and archive:
-        # Google App Engine's HardenedModulesHook, use __file__.
-        filename = importlib.import_module(root_mod_name).__file__
-
-    package_path = os.path.abspath(os.path.dirname(filename))
-
-    # If the imported name is a package, filename is currently pointing
-    # to the root of the package, need to get the current directory.
-    if _matching_loader_thinks_module_is_package(loader, root_mod_name):
-        package_path = os.path.dirname(package_path)
-
-    return package_path
+        return os.path.dirname(root_spec.origin)
 
 
 def _namespace_submodule_path(import_name):
