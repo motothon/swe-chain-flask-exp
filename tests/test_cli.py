@@ -332,10 +332,14 @@ def test_locate_app_missing_module_has_no_traceback(test_apps):
     assert "Traceback" not in message
 
 
-def test_get_version(test_apps, capsys):
-    from flask import __version__ as flask_version
-    from werkzeug import __version__ as werkzeug_version
+def test_get_version(test_apps, capsys, monkeypatch):
+    from importlib.metadata import version
     from platform import python_version
+
+    import werkzeug
+
+    # Werkzeug 2.3.7 deprecates werkzeug.__version__; read installed metadata.
+    monkeypatch.delattr(werkzeug, "__version__", raising=False)
 
     class MockCtx:
         resilient_parsing = False
@@ -348,8 +352,29 @@ def test_get_version(test_apps, capsys):
     get_version(ctx, None, "test")
     out, err = capsys.readouterr()
     assert f"Python {python_version()}" in out
-    assert f"Flask {flask_version}" in out
-    assert f"Werkzeug {werkzeug_version}" in out
+    assert f"Flask {version('flask')}" in out
+    assert f"Werkzeug {version('werkzeug')}" in out
+
+
+def test_get_version_without_metadata(capsys, monkeypatch):
+    from importlib import metadata
+
+    def missing(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", missing)
+
+    class MockCtx:
+        resilient_parsing = False
+        color = None
+
+        def exit(self):
+            return
+
+    get_version(MockCtx(), None, "test")
+    out, err = capsys.readouterr()
+    assert f"Flask {flask.__version__}" in out
+    assert "Werkzeug unknown" in out
 
 
 def test_scriptinfo(test_apps, monkeypatch):

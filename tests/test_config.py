@@ -1,5 +1,6 @@
 import json
 import os
+import pathlib
 import textwrap
 from datetime import timedelta
 
@@ -23,6 +24,25 @@ def test_config_from_pyfile():
     app = flask.Flask(__name__)
     app.config.from_pyfile(f"{__file__.rsplit('.', 1)[0]}.py")
     common_object_test(app)
+
+
+def test_config_paths_accept_path_objects(tmp_path):
+    (tmp_path / "settings.py").write_text('TEST_KEY = "foo"\nSECRET_KEY = "config"\n')
+    (tmp_path / "settings.json").write_text('{"TEST_KEY": "foo", "SECRET_KEY": "config"}')
+
+    config = flask.Config(tmp_path)
+    assert config.from_pyfile(pathlib.Path("settings.py"))
+    assert config["TEST_KEY"] == "foo"
+
+    app = flask.Flask(__name__)
+    assert app.config.from_pyfile(tmp_path / "settings.py")
+    common_object_test(app)
+
+    app = flask.Flask(__name__)
+    assert app.config.from_file(tmp_path / "settings.json", json.load)
+    common_object_test(app)
+
+    assert not app.config.from_pyfile(tmp_path / "missing.py", silent=True)
 
 
 def test_config_from_object():

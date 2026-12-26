@@ -70,7 +70,11 @@ class Config(dict):
     :param defaults: an optional dictionary of default values
     """
 
-    def __init__(self, root_path: str, defaults: t.Optional[dict] = None) -> None:
+    def __init__(
+        self,
+        root_path: t.Union[str, os.PathLike],
+        defaults: t.Optional[dict] = None,
+    ) -> None:
         dict.__init__(self, defaults or {})
         self.root_path = root_path
 
@@ -161,7 +165,9 @@ class Config(dict):
 
         return True
 
-    def from_pyfile(self, filename: str, silent: bool = False) -> bool:
+    def from_pyfile(
+        self, filename: t.Union[str, os.PathLike], silent: bool = False
+    ) -> bool:
         """Updates the values in the config from a Python file.  This function
         behaves as if the file was imported as module with the
         :meth:`from_object` function.
@@ -229,7 +235,7 @@ class Config(dict):
 
     def from_file(
         self,
-        filename: str,
+        filename: t.Union[str, os.PathLike],
         load: t.Callable[[t.IO[t.Any]], t.Mapping],
         silent: bool = False,
         text: bool = True,

@@ -1,5 +1,5 @@
+import importlib.util
 import os
-import pkgutil
 import socket
 import sys
 import typing as t
@@ -637,7 +637,15 @@ def get_root_path(import_name: str) -> str:
         return os.path.dirname(os.path.abspath(mod.__file__))
 
     # Next attempt: check the loader.
-    loader = pkgutil.get_loader(import_name)
+    try:
+        spec = importlib.util.find_spec(import_name)
+
+        if spec is None:
+            raise ValueError
+    except (ImportError, ValueError):
+        loader = None
+    else:
+        loader = spec.loader
 
     # Loader does not exist or we're referring to an unloaded main
     # module or a main module without path (interactive sessions), go
@@ -668,6 +676,20 @@ def get_root_path(import_name: str) -> str:
 
     # filepath is import_name.py for a module, or __init__.py for a package.
     return os.path.dirname(os.path.abspath(filepath))
+
+
+def _get_package_version(name: str, default: str = "unknown") -> str:
+    """Get the installed version of a distribution from its metadata,
+    or ``default`` if it is not installed.
+
+    :meta private:
+    """
+    from importlib import metadata
+
+    try:
+        return metadata.version(name)
+    except metadata.PackageNotFoundError:
+        return default
 
 
 class locked_cached_property(werkzeug.utils.cached_property):

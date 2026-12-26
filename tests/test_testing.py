@@ -1,5 +1,7 @@
 import warnings
 
+from importlib import metadata
+
 import click
 import pytest
 import werkzeug
@@ -49,7 +51,7 @@ def test_environ_base_default(app, client, app_ctx):
 
     rv = client.get("/")
     assert rv.data == b"127.0.0.1"
-    assert flask.g.user_agent == f"werkzeug/{werkzeug.__version__}"
+    assert flask.g.user_agent == f"werkzeug/{metadata.version('werkzeug')}"
 
 
 def test_environ_base_modified(app, client, app_ctx):
@@ -663,3 +665,20 @@ def test_response_cookie_sent_on_next_request(app, client):
 
     client.get("/set")
     assert client.get("/get").data == b"chocolate|flask"
+
+
+def test_default_user_agent_without_werkzeug_version_attr(app, monkeypatch):
+    monkeypatch.delattr(werkzeug, "__version__", raising=False)
+    client = app.test_client()
+    assert client.environ_base["HTTP_USER_AGENT"] == (
+        f"werkzeug/{metadata.version('werkzeug')}"
+    )
+
+
+def test_default_user_agent_without_metadata(app, monkeypatch):
+    def missing(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", missing)
+    client = app.test_client()
+    assert client.environ_base["HTTP_USER_AGENT"] == "werkzeug/unknown"

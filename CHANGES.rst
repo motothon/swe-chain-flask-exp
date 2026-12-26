@@ -1,5 +1,18 @@
 .. currentmodule:: flask
 
+Version 2.3.3
+-------------
+
+Released 2023-08-21
+
+-   Python 3.12 compatibility.
+-   Require Werkzeug >= 2.3.7.
+-   Use ``flit_core`` instead of ``setuptools`` as build backend.
+-   Refactor how an app's root and instance paths are determined, no longer
+    using ``pkgutil``.
+-   Config path arguments accept ``os.PathLike`` objects as well as strings.
+
+
 Version 2.3.2
 -------------
 

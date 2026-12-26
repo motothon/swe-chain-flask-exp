@@ -236,13 +236,13 @@ def get_version(ctx, param, value):
     if not value or ctx.resilient_parsing:
         return
 
-    import werkzeug
     from . import __version__
+    from .helpers import _get_package_version
 
     click.echo(
         f"Python {platform.python_version()}\n"
-        f"Flask {__version__}\n"
-        f"Werkzeug {werkzeug.__version__}",
+        f"Flask {_get_package_version('flask', __version__)}\n"
+        f"Werkzeug {_get_package_version('werkzeug')}",
         color=ctx.color,
     )
     ctx.exit()

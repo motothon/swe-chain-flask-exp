@@ -46,7 +46,7 @@ def test_requires_python(project):
 @pytest.mark.parametrize(
     ("name", "floor", "below"),
     [
-        ("werkzeug", "2.3.3", "2.3.2"),
+        ("werkzeug", "2.3.7", "2.3.6"),
         ("jinja2", "3.1.2", "3.1.1"),
         ("itsdangerous", "2.1.2", "2.1.1"),
         ("click", "8.1.3", "8.1.2"),
@@ -78,14 +78,15 @@ def test_metadata(project):
     data = _load("pyproject.toml")
     assert project["name"] == "Flask"
     assert project["dynamic"] == ["version"]
-    assert data["tool"]["setuptools"]["dynamic"]["version"] == {
-        "attr": "flask.__version__"
-    }
+    assert data["tool"]["flit"]["module"]["name"] == "flask"
+    assert "setuptools" not in data["tool"]
     assert project["scripts"] == {"flask": "flask.cli:main"}
     extras = project["optional-dependencies"]
     assert extras["async"] == ["asgiref>=3.2"]
     assert extras["dotenv"] == ["python-dotenv"]
-    assert data["build-system"]["build-backend"] == "setuptools.build_meta"
+    assert data["build-system"]["build-backend"] == "flit_core.buildapi"
+    assert data["build-system"]["requires"] == ["flit_core<4"]
+    assert not os.path.exists(os.path.join(ROOT, "MANIFEST.in"))
 
 
 def test_pytest_config_in_pyproject(pytestconfig):

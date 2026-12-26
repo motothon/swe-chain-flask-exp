@@ -1,4 +1,5 @@
 import os
+import subprocess
 import sys
 
 import pytest
@@ -60,7 +61,7 @@ def test_uninstalled_package_paths(modules_tmpdir, purge_module):
 
 
 def test_installed_module_paths(
-    modules_tmpdir, modules_tmpdir_prefix, purge_module, site_packages, limit_loader
+    modules_tmpdir, modules_tmpdir_prefix, purge_module, site_packages
 ):
     site_packages.join("site_app.py").write(
         "import flask\napp = flask.Flask(__name__)\n"
@@ -73,7 +74,7 @@ def test_installed_module_paths(
 
 
 def test_installed_package_paths(
-    limit_loader, modules_tmpdir, modules_tmpdir_prefix, purge_module, monkeypatch
+    modules_tmpdir, modules_tmpdir_prefix, purge_module, monkeypatch
 ):
     installed_path = modules_tmpdir.mkdir("path")
     monkeypatch.syspath_prepend(installed_path)
@@ -91,7 +92,7 @@ def test_installed_package_paths(
 
 
 def test_prefix_package_paths(
-    limit_loader, modules_tmpdir, modules_tmpdir_prefix, purge_module, site_packages
+    modules_tmpdir, modules_tmpdir_prefix, purge_module, site_packages
 ):
     app = site_packages.mkdir("site_package")
     init = app.join("__init__.py")
@@ -154,3 +155,40 @@ def test_sibling_of_prefix_is_not_installed(modules_tmpdir, monkeypatch, purge_m
     import sibling_app
 
     assert sibling_app.app.instance_path == str(sibling.join("instance"))
+
+
+def test_script_app_paths(tmp_path):
+    """``Flask(__name__)`` in a script run directly finds its paths."""
+    script = tmp_path / "script_app.py"
+    script.write_text(
+        "import flask\n"
+        "app = flask.Flask(__name__)\n"
+        "print(app.root_path)\n"
+        "print(app.instance_path)\n"
+    )
+    out = subprocess.run(
+        [sys.executable, "-W", "error", str(script)],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    assert out == [str(tmp_path), str(tmp_path / "instance")]
+
+
+def test_unresolvable_import_name_uses_cwd():
+    app = flask.Flask("flask_test_no_such_module")
+    assert app.root_path == os.getcwd()
+    assert app.instance_path == os.path.join(os.getcwd(), "instance")
+
+
+@pytest.mark.parametrize("name", ["__main__", "invalid..name"])
+def test_main_or_invalid_name_package_path_uses_cwd(name, monkeypatch):
+    if name == "__main__":
+        main = type(sys)("__main__")
+        main.__spec__ = None
+        monkeypatch.setitem(sys.modules, "__main__", main)
+
+    prefix, package_path = flask.scaffold.find_package(name)
+    assert prefix is None
+    assert package_path == os.getcwd()
