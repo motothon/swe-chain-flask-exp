@@ -1,11 +1,13 @@
 import asyncio
-import sys
 
 import pytest
 
 from flask import Blueprint
+from flask import copy_current_request_context
 from flask import Flask
 from flask import request
+from flask.views import MethodView
+from flask.views import View
 
 pytest.importorskip("asgiref")
 
@@ -16,6 +18,24 @@ class AppError(Exception):
 
 class BlueprintError(Exception):
     pass
+
+
+class AsyncView(View):
+    methods = ["GET", "POST"]
+
+    async def dispatch_request(self):
+        await asyncio.sleep(0)
+        return request.method
+
+
+class AsyncMethodView(MethodView):
+    async def get(self):
+        await asyncio.sleep(0)
+        return "GET"
+
+    async def post(self):
+        await asyncio.sleep(0)
+        return "POST"
 
 
 @pytest.fixture(name="async_app")
@@ -53,11 +73,13 @@ def _async_app():
 
     app.register_blueprint(blueprint, url_prefix="/bp")
 
+    app.add_url_rule("/view", view_func=AsyncView.as_view("view"))
+    app.add_url_rule("/methodview", view_func=AsyncMethodView.as_view("methodview"))
+
     return app
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
-@pytest.mark.parametrize("path", ["/", "/home", "/bp/"])
+@pytest.mark.parametrize("path", ["/", "/home", "/bp/", "/view", "/methodview"])
 def test_async_route(path, async_app):
     test_client = async_app.test_client()
     response = test_client.get(path)
@@ -66,7 +88,6 @@ def test_async_route(path, async_app):
     assert b"POST" in response.get_data()
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 @pytest.mark.parametrize("path", ["/error", "/bp/error"])
 def test_async_error_handler(path, async_app):
     test_client = async_app.test_client()
@@ -74,9 +95,7 @@ def test_async_error_handler(path, async_app):
     assert response.status_code == 412
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 def test_async_before_after_request():
-    app_first_called = False
     app_before_called = False
     app_after_called = False
     bp_before_called = False
@@ -87,11 +106,6 @@ def test_async_before_after_request():
     @app.route("/")
     def index():
         return ""
-
-    @app.before_first_request
-    async def before_first():
-        nonlocal app_first_called
-        app_first_called = True
 
     @app.before_request
     async def before():
@@ -125,7 +139,6 @@ def test_async_before_after_request():
 
     test_client = app.test_client()
     test_client.get("/")
-    assert app_first_called
     assert app_before_called
     assert app_after_called
     test_client.get("/bp/")
@@ -133,8 +146,21 @@ def test_async_before_after_request():
     assert bp_after_called
 
 
-@pytest.mark.skipif(sys.version_info >= (3, 7), reason="should only raise Python < 3.7")
-def test_async_runtime_error():
+def test_copy_current_request_context_async():
     app = Flask(__name__)
-    with pytest.raises(RuntimeError):
-        app.async_to_sync(None)
+
+    @app.route("/")
+    def index():
+        @copy_current_request_context
+        async def async_helper():
+            await asyncio.sleep(0)
+            return f"async {request.method} {request.args['q']}"
+
+        @copy_current_request_context
+        def sync_helper():
+            return f"sync {request.method} {request.args['q']}"
+
+        return f"{async_helper()}, {sync_helper()}"
+
+    rv = app.test_client().get("/?q=x")
+    assert rv.data == b"async GET x, sync GET x"

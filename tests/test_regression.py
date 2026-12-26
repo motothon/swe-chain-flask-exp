@@ -19,6 +19,6 @@ def test_aborting(app):
 
     with app.test_client() as c:
         rv = c.get("/")
-        assert rv.headers["Location"] == "http://localhost/test"
+        assert rv.headers["Location"] == "/test"
         rv = c.get("/test")
         assert rv.data == b"42"

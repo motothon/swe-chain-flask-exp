@@ -1,6 +1,5 @@
 import gc
 import re
-import sys
 import time
 import uuid
 import weakref
@@ -10,11 +9,14 @@ from threading import Thread
 
 import pytest
 import werkzeug.serving
+import werkzeug.wrappers
 from werkzeug.exceptions import BadRequest
 from werkzeug.exceptions import Forbidden
 from werkzeug.exceptions import NotFound
 from werkzeug.http import parse_date
 from werkzeug.routing import BuildError
+from werkzeug.routing import RequestRedirect
+from markupsafe import Markup
 
 import flask
 
@@ -253,7 +255,7 @@ def test_session(app, client):
     assert client.get("/get").data == b"42"
 
 
-def test_session_using_server_name(app, client):
+def test_session_server_name_no_domain(app, client):
     app.config.update(SERVER_NAME="example.com")
 
     @app.route("/")
@@ -262,11 +264,11 @@ def test_session_using_server_name(app, client):
         return "Hello World"
 
     rv = client.get("/", "http://example.com/")
-    assert "domain=.example.com" in rv.headers["set-cookie"].lower()
+    assert "domain" not in rv.headers["set-cookie"].lower()
     assert "httponly" in rv.headers["set-cookie"].lower()
 
 
-def test_session_using_server_name_and_port(app, client):
+def test_session_server_name_and_port_no_domain(app, client):
     app.config.update(SERVER_NAME="example.com:8080")
 
     @app.route("/")
@@ -275,8 +277,20 @@ def test_session_using_server_name_and_port(app, client):
         return "Hello World"
 
     rv = client.get("/", "http://example.com:8080/")
-    assert "domain=.example.com" in rv.headers["set-cookie"].lower()
+    assert "domain" not in rv.headers["set-cookie"].lower()
     assert "httponly" in rv.headers["set-cookie"].lower()
+
+
+def test_session_explicit_domain(app, client):
+    app.config.update(SERVER_NAME="example.com", SESSION_COOKIE_DOMAIN=".example.com")
+
+    @app.route("/")
+    def index():
+        flask.session["testing"] = 42
+        return "Hello World"
+
+    rv = client.get("/", "http://example.com/")
+    assert "domain=.example.com" in rv.headers["set-cookie"].lower()
 
 
 def test_session_using_server_name_port_and_path(app, client):
@@ -288,7 +302,7 @@ def test_session_using_server_name_port_and_path(app, client):
         return "Hello World"
 
     rv = client.get("/", "http://example.com:8080/foo")
-    assert "domain=example.com" in rv.headers["set-cookie"].lower()
+    assert "domain" not in rv.headers["set-cookie"].lower()
     assert "path=/foo" in rv.headers["set-cookie"].lower()
     assert "httponly" in rv.headers["set-cookie"].lower()
 
@@ -331,6 +345,11 @@ def test_session_using_session_settings(app, client):
         flask.session["testing"] = 42
         return "Hello World"
 
+    @app.route("/clear")
+    def clear():
+        flask.session.pop("testing", None)
+        return "Goodbye World"
+
     rv = client.get("/", "http://www.example.com:8080/test/")
     cookie = rv.headers["set-cookie"].lower()
     assert "domain=.example.com" in cookie
@@ -339,11 +358,6 @@ def test_session_using_session_settings(app, client):
     assert "httponly" not in cookie
     assert "samesite" in cookie
 
-    @app.route("/clear")
-    def clear():
-        flask.session.pop("testing", None)
-        return "Goodbye World"
-
     rv = client.get("/clear", "http://www.example.com:8080/test/")
     cookie = rv.headers["set-cookie"].lower()
     assert "session=;" in cookie
@@ -351,6 +365,71 @@ def test_session_using_session_settings(app, client):
     assert "path=/" in cookie
     assert "secure" in cookie
     assert "samesite" in cookie
+    assert "httponly" not in cookie
+
+
+def test_session_delete_cookie_httponly(app, client):
+    @app.route("/set")
+    def set_session():
+        flask.session["testing"] = 42
+        return ""
+
+    @app.route("/clear")
+    def clear():
+        flask.session.clear()
+        return ""
+
+    @app.route("/read")
+    def read():
+        return str(flask.session.get("testing"))
+
+    rv = client.get("/set")
+    assert "httponly" in rv.headers["set-cookie"].lower()
+
+    rv = client.get("/clear")
+    cookie = rv.headers["set-cookie"].lower()
+    assert "session=;" in cookie
+    assert "httponly" in cookie
+
+    # an unmodified empty session doesn't set or delete the cookie
+    rv = client.get("/read")
+    assert rv.data == b"None"
+    assert "set-cookie" not in rv.headers
+
+
+def test_redirect_location_relative(app, client):
+    @app.route("/")
+    def index():
+        return flask.redirect("/target")
+
+    @app.route("/url_for")
+    def with_url_for():
+        return flask.redirect(flask.url_for("target"))
+
+    @app.route("/absolute")
+    def absolute():
+        return flask.redirect("https://example.com/target")
+
+    @app.route("/target")
+    def target():
+        return "target"
+
+    rv = client.get("/")
+    assert rv.status_code == 302
+    assert rv.headers["Location"] == "/target"
+
+    rv = client.get("/url_for")
+    assert rv.headers["Location"] == "/target"
+
+    rv = client.get("/absolute")
+    assert rv.headers["Location"] == "https://example.com/target"
+
+    rv = client.get("/", follow_redirects=True)
+    assert rv.data == b"target"
+
+    # an explicit response class keeps its own behavior
+    rv = flask.redirect("/target", Response=werkzeug.wrappers.Response)
+    assert rv.autocorrect_location_header
 
 
 def test_session_using_samesite_attribute(app, client):
@@ -380,32 +459,18 @@ def test_session_using_samesite_attribute(app, client):
     assert "samesite=lax" in cookie
 
 
-def test_session_localhost_warning(recwarn, app, client):
-    app.config.update(SERVER_NAME="localhost:5000")
+@pytest.mark.parametrize("server_name", ["localhost:5000", "127.0.0.1:5000"])
+def test_session_no_domain_warning(recwarn, app, client, server_name):
+    app.config.update(SERVER_NAME=server_name)
 
     @app.route("/")
     def index():
         flask.session["testing"] = 42
         return "testing"
 
-    rv = client.get("/", "http://localhost:5000/")
+    rv = client.get("/", f"http://{server_name}/")
     assert "domain" not in rv.headers["set-cookie"].lower()
-    w = recwarn.pop(UserWarning)
-    assert "'localhost' is not a valid cookie domain" in str(w.message)
-
-
-def test_session_ip_warning(recwarn, app, client):
-    app.config.update(SERVER_NAME="127.0.0.1:5000")
-
-    @app.route("/")
-    def index():
-        flask.session["testing"] = 42
-        return "testing"
-
-    rv = client.get("/", "http://127.0.0.1:5000/")
-    assert "domain=127.0.0.1" in rv.headers["set-cookie"].lower()
-    w = recwarn.pop(UserWarning)
-    assert "cookie domain is an IP" in str(w.message)
+    assert not [w for w in recwarn.list if issubclass(w.category, UserWarning)]
 
 
 def test_missing_session(app):
@@ -475,7 +540,7 @@ def test_session_special_types(app, client):
     def dump_session_contents():
         flask.session["t"] = (1, 2, 3)
         flask.session["b"] = b"\xff"
-        flask.session["m"] = flask.Markup("<html>")
+        flask.session["m"] = Markup("<html>")
         flask.session["u"] = the_uuid
         flask.session["d"] = now
         flask.session["t_tag"] = {" t": "not-a-tuple"}
@@ -489,8 +554,8 @@ def test_session_special_types(app, client):
         assert s["t"] == (1, 2, 3)
         assert type(s["b"]) == bytes
         assert s["b"] == b"\xff"
-        assert type(s["m"]) == flask.Markup
-        assert s["m"] == flask.Markup("<html>")
+        assert type(s["m"]) == Markup
+        assert s["m"] == Markup("<html>")
         assert s["u"] == the_uuid
         assert s["d"] == now
         assert s["t_tag"] == {" t": "not-a-tuple"}
@@ -571,6 +636,17 @@ def test_session_vary_cookie(app, client):
         flask.session["test"] = "test"
         return response
 
+    @app.route("/clear")
+    def clear():
+        flask.session.clear()
+        return ""
+
+    @app.route("/clear-not-accessed")
+    def clear_not_accessed():
+        flask.session.clear()
+        flask.session.accessed = False
+        return ""
+
     @app.route("/no-vary-header")
     def no_vary_header():
         return ""
@@ -592,6 +668,33 @@ def test_session_vary_cookie(app, client):
     expect("/vary-cookie-header-set")
     expect("/vary-header-set", "Accept-Encoding, Accept-Language, Cookie")
     expect("/no-vary-header", None)
+    # clearing the session accesses it
+    expect("/clear")
+    client.get("/set")
+    # even if the session wasn't accessed, deleting the cookie sets Vary
+    expect("/clear-not-accessed")
+
+
+def test_session_refresh_vary(app, client):
+    @app.get("/login")
+    def login():
+        flask.session["user_id"] = 1
+        flask.session.permanent = True
+        return ""
+
+    @app.get("/ignored")
+    def ignored():
+        return ""
+
+    rv = client.get("/login")
+    assert rv.headers["Vary"] == "Cookie"
+    # SESSION_REFRESH_EACH_REQUEST sets the cookie on every request, even
+    # if the view didn't access the session. Refreshing the cookie also
+    # sets Vary: Cookie.
+    rv = client.get("/ignored")
+    assert "Set-Cookie" in rv.headers
+    assert rv.headers["Vary"] == "Cookie"
+    assert len(rv.headers.get_all("Vary")) == 1
 
 
 def test_flashes(app, req_ctx):
@@ -614,7 +717,7 @@ def test_extended_flashing(app):
     def index():
         flask.flash("Hello World")
         flask.flash("Hello World", "error")
-        flask.flash(flask.Markup("<em>Testing</em>"), "warning")
+        flask.flash(Markup("<em>Testing</em>"), "warning")
         return ""
 
     @app.route("/test/")
@@ -623,7 +726,7 @@ def test_extended_flashing(app):
         assert list(messages) == [
             "Hello World",
             "Hello World",
-            flask.Markup("<em>Testing</em>"),
+            Markup("<em>Testing</em>"),
         ]
         return ""
 
@@ -634,7 +737,7 @@ def test_extended_flashing(app):
         assert list(messages) == [
             ("message", "Hello World"),
             ("error", "Hello World"),
-            ("warning", flask.Markup("<em>Testing</em>")),
+            ("warning", Markup("<em>Testing</em>")),
         ]
         return ""
 
@@ -653,7 +756,7 @@ def test_extended_flashing(app):
         )
         assert list(messages) == [
             ("message", "Hello World"),
-            ("warning", flask.Markup("<em>Testing</em>")),
+            ("warning", Markup("<em>Testing</em>")),
         ]
         return ""
 
@@ -662,7 +765,7 @@ def test_extended_flashing(app):
         messages = flask.get_flashed_messages(category_filter=["message", "warning"])
         assert len(messages) == 2
         assert messages[0] == "Hello World"
-        assert messages[1] == flask.Markup("<em>Testing</em>")
+        assert messages[1] == Markup("<em>Testing</em>")
         return ""
 
     # Create new test client on each test to clean flashed messages.
@@ -902,10 +1005,43 @@ def test_error_handling(app, client):
 
 
 def test_error_handler_unknown_code(app):
-    with pytest.raises(KeyError) as exc_info:
+    with pytest.raises(ValueError) as exc_info:
         app.register_error_handler(999, lambda e: ("999", 999))
 
     assert "Use a subclass" in exc_info.value.args[0]
+
+
+def test_error_handler_instance_rejected(app):
+    with pytest.raises(TypeError, match="is an instance, not a class"):
+        app.register_error_handler(ValueError(), lambda e: "")
+
+    with pytest.raises(TypeError, match="is an instance, not a class"):
+        app.register_error_handler(NotFound(), lambda e: "")
+
+
+def test_error_handler_not_exception_class(app):
+    class NotAnException:
+        pass
+
+    with pytest.raises(ValueError, match="is not a subclass of Exception"):
+        app.register_error_handler(NotAnException, lambda e: "")
+
+
+def test_error_handler_valid_registration(app, client):
+    @app.errorhandler(404)
+    def not_found(e):
+        return "missing", 404
+
+    @app.errorhandler(LookupError)
+    def lookup(e):
+        return "lookup", 500
+
+    @app.route("/lookup")
+    def raise_lookup():
+        raise KeyError("x")
+
+    assert client.get("/nope").data == b"missing"
+    assert client.get("/lookup").data == b"lookup"
 
 
 def test_error_handling_processing(app, client):
@@ -1214,6 +1350,82 @@ def test_response_types(app, client):
     assert rv.status_code == 201
 
 
+def test_response_list_and_generator(app, client):
+    @app.route("/list")
+    def from_list():
+        return ["a", 1, None]
+
+    @app.route("/list_status")
+    def from_list_status():
+        return [1, 2], 201
+
+    @app.route("/list_headers")
+    def from_list_headers():
+        return [], {"X-Foo": "Bar"}
+
+    @app.route("/list_full")
+    def from_list_full():
+        return ["x"], 202, [("X-Foo", "Baz")]
+
+    @app.route("/generator")
+    def from_generator():
+        def gen():
+            yield "Hello "
+            yield "World"
+
+        return gen()
+
+    @app.route("/generator_status")
+    def from_generator_status():
+        return (x for x in [b"a", b"b"]), 203, {"X-Gen": "1"}
+
+    @app.route("/iterator")
+    def from_iterator():
+        return iter(["one", "two"])
+
+    rv = client.get("/list")
+    assert rv.mimetype == "application/json"
+    assert rv.json == ["a", 1, None]
+
+    rv = client.get("/list_status")
+    assert rv.status_code == 201
+    assert rv.json == [1, 2]
+
+    rv = client.get("/list_headers")
+    assert rv.json == []
+    assert rv.headers["X-Foo"] == "Bar"
+
+    rv = client.get("/list_full")
+    assert rv.status_code == 202
+    assert rv.json == ["x"]
+    assert rv.headers["X-Foo"] == "Baz"
+
+    rv = client.get("/generator")
+    assert rv.status_code == 200
+    assert rv.mimetype == "text/html"
+    assert rv.data == b"Hello World"
+
+    rv = client.get("/generator_status")
+    assert rv.status_code == 203
+    assert rv.headers["X-Gen"] == "1"
+    assert rv.data == b"ab"
+
+    assert client.get("/iterator").data == b"onetwo"
+
+
+def test_response_generator_uses_request_context(app, client):
+    @app.route("/")
+    def index():
+        @flask.stream_with_context
+        def gen():
+            yield "Hello "
+            yield flask.request.args["name"]
+
+        return gen()
+
+    assert client.get("/?name=World").data == b"Hello World"
+
+
 def test_response_type_errors():
     app = flask.Flask(__name__)
     app.testing = True
@@ -1233,6 +1445,10 @@ def test_response_type_errors():
     @app.route("/bad_type")
     def from_bad_type():
         return True
+
+    @app.route("/set")
+    def from_set():
+        return {1, 2}
 
     @app.route("/bad_wsgi")
     def from_bad_wsgi():
@@ -1256,6 +1472,12 @@ def test_response_type_errors():
         assert "it was a bool" in str(e.value)
 
     pytest.raises(TypeError, c.get, "/bad_wsgi")
+
+    with pytest.raises(TypeError, match="dict, list, tuple"):
+        c.get("/bad_type")
+
+    with pytest.raises(TypeError, match="it was a set"):
+        c.get("/set")
 
 
 def test_make_response(app, req_ctx):
@@ -1297,7 +1519,7 @@ def test_make_response_with_response_instance(app, req_ctx):
 
 
 def test_jsonify_no_prettyprint(app, req_ctx):
-    app.config.update({"JSONIFY_PRETTYPRINT_REGULAR": False})
+    app.json.compact = True
     compressed_msg = b'{"msg":{"submsg":"W00t"},"msg2":"foobar"}\n'
     uncompressed_msg = {"msg": {"submsg": "W00t"}, "msg2": "foobar"}
 
@@ -1306,10 +1528,10 @@ def test_jsonify_no_prettyprint(app, req_ctx):
 
 
 def test_jsonify_prettyprint(app, req_ctx):
-    app.config.update({"JSONIFY_PRETTYPRINT_REGULAR": True})
+    app.json.compact = False
     compressed_msg = {"msg": {"submsg": "W00t"}, "msg2": "foobar"}
     pretty_response = (
-        b'{\n  "msg": {\n    "submsg": "W00t"\n  }, \n  "msg2": "foobar"\n}\n'
+        b'{\n  "msg": {\n    "submsg": "W00t"\n  },\n  "msg2": "foobar"\n}\n'
     )
 
     rv = flask.make_response(flask.jsonify(compressed_msg), 200)
@@ -1317,26 +1539,25 @@ def test_jsonify_prettyprint(app, req_ctx):
 
 
 def test_jsonify_mimetype(app, req_ctx):
-    app.config.update({"JSONIFY_MIMETYPE": "application/vnd.api+json"})
+    app.json.mimetype = "application/vnd.api+json"
     msg = {"msg": {"submsg": "W00t"}}
     rv = flask.make_response(flask.jsonify(msg), 200)
     assert rv.mimetype == "application/vnd.api+json"
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 def test_json_dump_dataclass(app, req_ctx):
     from dataclasses import make_dataclass
 
     Data = make_dataclass("Data", [("name", str)])
-    value = flask.json.dumps(Data("Flask"), app=app)
-    value = flask.json.loads(value, app=app)
+    value = app.json.dumps(Data("Flask"))
+    value = app.json.loads(value)
     assert value == {"name": "Flask"}
 
 
 def test_jsonify_args_and_kwargs_check(app, req_ctx):
     with pytest.raises(TypeError) as e:
         flask.jsonify("fake args", kwargs="fake")
-    assert "behavior undefined" in str(e.value)
+    assert "args or kwargs" in str(e.value)
 
 
 def test_url_generation(app, req_ctx):
@@ -1448,7 +1669,6 @@ def test_static_url_empty_path_default(app):
     rv.close()
 
 
-@pytest.mark.skipif(sys.version_info < (3, 6), reason="requires Python >= 3.6")
 def test_static_folder_with_pathlib_path(app):
     from pathlib import Path
 
@@ -1456,6 +1676,16 @@ def test_static_folder_with_pathlib_path(app):
     rv = app.test_client().open("/static/index.html", method="GET")
     assert rv.status_code == 200
     rv.close()
+
+
+def test_static_folder_pathlib_matches_str():
+    from pathlib import Path
+
+    app_path = flask.Flask(__name__, static_folder=Path("static"))
+    app_str = flask.Flask(__name__, static_folder="static")
+    assert app_path.static_folder == app_str.static_folder
+    bp = flask.Blueprint("bp", __name__, static_folder=Path("static"))
+    assert bp.static_folder == app_str.static_folder
 
 
 def test_static_folder_with_ending_slash():
@@ -1631,7 +1861,7 @@ def test_url_processors(app, client):
 
 
 def test_inject_blueprint_url_defaults(app):
-    bp = flask.Blueprint("foo.bar.baz", __name__, template_folder="template")
+    bp = flask.Blueprint("foo", __name__, template_folder="template")
 
     @bp.url_defaults
     def bp_defaults(endpoint, values):
@@ -1644,12 +1874,12 @@ def test_inject_blueprint_url_defaults(app):
     app.register_blueprint(bp)
 
     values = dict()
-    app.inject_url_defaults("foo.bar.baz.view", values)
+    app.inject_url_defaults("foo.view", values)
     expected = dict(page="login")
     assert values == expected
 
     with app.test_request_context("/somepage"):
-        url = flask.url_for("foo.bar.baz.view")
+        url = flask.url_for("foo.view")
     expected = "/login"
     assert url == expected
 
@@ -1663,88 +1893,79 @@ def test_nonascii_pathinfo(app, client):
     assert rv.data == b"Hello World!"
 
 
-def test_debug_mode_complains_after_first_request(app, client):
-    app.debug = True
+@pytest.mark.parametrize("debug", [True, False])
+def test_setup_method_complains_after_first_request(app, client, debug):
+    app.debug = debug
 
     @app.route("/")
     def index():
         return "Awesome"
 
-    assert not app.got_first_request
     assert client.get("/").data == b"Awesome"
-    with pytest.raises(AssertionError) as e:
 
-        @app.route("/foo")
-        def broken():
-            return "Meh"
+    with pytest.raises(AssertionError) as exc_info:
+        app.add_url_rule("/foo", endpoint="late")
 
-    assert "A setup function was called" in str(e.value)
+    assert "setup method 'add_url_rule'" in str(exc_info.value)
 
-    app.debug = False
+    with pytest.raises(AssertionError, match="setup method 'before_request'"):
+        app.before_request(lambda: None)
 
-    @app.route("/foo")
-    def working():
-        return "Meh"
-
-    assert client.get("/foo").data == b"Meh"
-    assert app.got_first_request
+    with pytest.raises(AssertionError, match="setup method 'template_filter'"):
+        app.template_filter()(lambda x: x)
 
 
-def test_before_first_request_functions(app, client):
-    got = []
-
-    @app.before_first_request
-    def foo():
-        got.append(42)
+def test_got_first_request_deprecated(app, client):
+    with pytest.deprecated_call(match="got_first_request"):
+        assert not app.got_first_request
 
     client.get("/")
-    assert got == [42]
-    client.get("/")
-    assert got == [42]
-    assert app.got_first_request
+
+    with pytest.deprecated_call(match="got_first_request"):
+        assert app.got_first_request
 
 
-def test_before_first_request_functions_concurrent(app, client):
-    got = []
-
-    @app.before_first_request
-    def foo():
-        time.sleep(0.2)
-        got.append(42)
-
-    def get_and_assert():
-        client.get("/")
-        assert got == [42]
-
-    t = Thread(target=get_and_assert)
-    t.start()
-    get_and_assert()
-    t.join()
-    assert app.got_first_request
+def test_before_first_request_removed(app):
+    assert not hasattr(app, "before_first_request")
+    assert not hasattr(app, "before_first_request_funcs")
+    assert not hasattr(app, "try_trigger_before_first_request_functions")
 
 
-def test_routing_redirect_debugging(app, client):
-    app.debug = True
+def test_routing_redirect_debugging(monkeypatch, app, client):
+    app.config["DEBUG"] = True
 
-    @app.route("/foo/", methods=["GET", "POST"])
-    def foo():
-        return "success"
+    @app.route("/user/", methods=["GET", "POST"])
+    def user():
+        return flask.request.form.get("status", "missing")
 
-    with client:
-        with pytest.raises(AssertionError) as e:
-            client.post("/foo", data={})
-        assert "http://localhost/foo/" in str(e.value)
-        assert "Make sure to directly send your POST-request to this URL" in str(
-            e.value
-        )
+    # default redirect code preserves form data
+    rv = client.post("/user", data={"status": "success"}, follow_redirects=True)
+    assert rv.data == b"success"
 
-        rv = client.get("/foo", data={}, follow_redirects=True)
+    # 307 and 308 preserve the method and body, no error
+    for code in (307, 308):
+        monkeypatch.setattr(RequestRedirect, "code", code)
+        rv = client.post("/user", data={"status": "success"}, follow_redirects=True)
         assert rv.data == b"success"
 
-    app.debug = False
-    with client:
-        rv = client.post("/foo", data={}, follow_redirects=True)
-        assert rv.data == b"success"
+    # 301 and 302 raise error
+    for code in (301, 302):
+        monkeypatch.setattr(RequestRedirect, "code", code)
+
+        with client, pytest.raises(AssertionError) as exc_info:
+            client.post("/user", data={"status": "error"}, follow_redirects=True)
+
+        assert "canonical URL 'http://localhost/user/'" in str(exc_info.value)
+
+        # GET requests are not affected
+        rv = client.get("/user", follow_redirects=True)
+        assert rv.data == b"missing"
+
+    # no error outside of debug mode
+    app.config["DEBUG"] = False
+    monkeypatch.setattr(RequestRedirect, "code", 301)
+    rv = client.post("/user", data={"status": "success"})
+    assert rv.status_code == 301
 
 
 def test_route_decorator_custom_endpoint(app, client):
@@ -1783,12 +2004,8 @@ def test_preserve_only_once(app, client):
         with pytest.raises(ZeroDivisionError):
             client.get("/fail")
 
-    assert flask._request_ctx_stack.top is not None
-    assert flask._app_ctx_stack.top is not None
-    # implicit appctx disappears too
-    flask._request_ctx_stack.top.pop()
-    assert flask._request_ctx_stack.top is None
-    assert flask._app_ctx_stack.top is None
+    assert not flask.request
+    assert not flask.current_app
 
 
 def test_preserve_remembers_exception(app, client):
@@ -1807,19 +2024,17 @@ def test_preserve_remembers_exception(app, client):
     def teardown_handler(exc):
         errors.append(exc)
 
-    # After this failure we did not yet call the teardown handler
+    # The teardown handler runs at the end of the failed request, even
+    # in debug mode.
     with pytest.raises(ZeroDivisionError):
         client.get("/fail")
-    assert errors == []
 
-    # But this request triggers it, and it's an error
-    client.get("/success")
-    assert len(errors) == 2
+    assert len(errors) == 1
     assert isinstance(errors[0], ZeroDivisionError)
 
-    # At this point another request does nothing.
+    # A following request gets its own teardown call without an error.
     client.get("/success")
-    assert len(errors) == 3
+    assert len(errors) == 2
     assert errors[1] is None
 
 
@@ -2027,3 +2242,81 @@ def test_app_freed_on_zero_refcount():
         assert weak() is None
     finally:
         gc.enable()
+
+
+def test_session_expiration_time_is_aware(app):
+    from datetime import timezone
+
+    app.config["PERMANENT_SESSION_LIFETIME"] = 3600
+    interface = app.session_interface
+
+    with app.test_request_context():
+        session = interface.open_session(app, flask.request)
+        assert interface.get_expiration_time(app, session) is None
+
+        session.permanent = True
+        before = datetime.now(timezone.utc)
+        expires = interface.get_expiration_time(app, session)
+        after = datetime.now(timezone.utc)
+
+    assert expires.tzinfo is not None
+    assert expires.utcoffset().total_seconds() == 0
+    assert before + app.permanent_session_lifetime <= expires
+    assert expires <= after + app.permanent_session_lifetime
+
+
+def test_permanent_session_cookie_expires(app, client):
+    @app.route("/")
+    def index():
+        flask.session.permanent = True
+        flask.session["a"] = 1
+        return ""
+
+    rv = client.get("/")
+    assert "Expires=" in rv.headers["Set-Cookie"]
+
+
+def test_env_removed(monkeypatch):
+    monkeypatch.setenv("FLASK_ENV", "development")
+    app = flask.Flask(__name__)
+    assert "ENV" not in app.config
+    assert not hasattr(app, "env")
+    assert not app.debug
+
+
+def test_markupsafe_exports_deprecated():
+    import markupsafe
+
+    with pytest.deprecated_call(match="flask.Markup"):
+        assert flask.Markup is markupsafe.Markup
+
+    with pytest.deprecated_call(match="flask.escape"):
+        assert flask.escape is markupsafe.escape
+
+
+def test_markupsafe_from_import_deprecated():
+    import markupsafe
+
+    with pytest.deprecated_call(match="flask.Markup"):
+        from flask import Markup
+
+    assert Markup is markupsafe.Markup
+    assert Markup("<b>") == markupsafe.Markup("<b>")
+
+    with pytest.deprecated_call(match="flask.escape"):
+        from flask import escape
+
+    assert escape is markupsafe.escape
+
+
+def test_cached_properties_not_locked(app):
+    from functools import cached_property
+
+    assert isinstance(flask.Blueprint.jinja_loader, cached_property)
+
+    for name in ("name", "logger", "jinja_env"):
+        assert isinstance(flask.Flask.__dict__[name], cached_property)
+
+    assert app.jinja_env is app.jinja_env
+    app.name = "renamed"
+    assert app.name == "renamed"

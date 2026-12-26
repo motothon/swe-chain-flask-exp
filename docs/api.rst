@@ -218,8 +218,6 @@ Useful Functions and Classes
 
 .. autofunction:: send_from_directory
 
-.. autofunction:: safe_join
-
 .. autofunction:: escape
 
 .. autoclass:: Markup
@@ -238,9 +236,12 @@ JSON Support
 
 .. module:: flask.json
 
-Flask uses the built-in :mod:`json` module for handling JSON. It will
-use the current blueprint's or application's JSON encoder and decoder
-for easier customization. By default it handles some extra data types:
+If :data:`~flask.current_app` is available, the functions in this
+module call the corresponding methods on the app's
+:attr:`app.json <flask.Flask.json>` provider, so an app can customize
+or replace JSON behavior in one place. Otherwise, the built-in
+:mod:`json` module is used. By default the provider handles some extra
+data types:
 
 -   :class:`datetime.datetime` and :class:`datetime.date` are serialized
     to :rfc:`822` strings. This is the same as the HTTP date format.
@@ -250,8 +251,8 @@ for easier customization. By default it handles some extra data types:
 -   :class:`~markupsafe.Markup` (or any object with a ``__html__``
     method) will call the ``__html__`` method to get a string.
 
-Jinja's ``|tojson`` filter is configured to use Flask's :func:`dumps`
-function. The filter marks the output with ``|safe`` automatically. Use
+Jinja's ``|tojson`` filter is configured to use the app's JSON
+provider. The filter marks the output with ``|safe`` automatically. Use
 the filter to render data inside ``<script>`` tags.
 
 .. sourcecode:: html+jinja
@@ -271,11 +272,9 @@ the filter to render data inside ``<script>`` tags.
 
 .. autofunction:: load
 
-.. autoclass:: JSONEncoder
-   :members:
-
-.. autoclass:: JSONDecoder
-   :members:
+.. automodule:: flask.json.provider
+    :members:
+    :member-order: bysource
 
 .. automodule:: flask.json.tag
 
@@ -288,6 +287,10 @@ Template Rendering
 .. autofunction:: render_template
 
 .. autofunction:: render_template_string
+
+.. autofunction:: stream_template
+
+.. autofunction:: stream_template_string
 
 .. autofunction:: get_template_attribute
 
@@ -309,56 +312,28 @@ Useful Internals
 .. autoclass:: flask.ctx.RequestContext
    :members:
 
-.. data:: _request_ctx_stack
+.. data:: flask.globals.request_ctx
 
-    The internal :class:`~werkzeug.local.LocalStack` that holds
-    :class:`~flask.ctx.RequestContext` instances. Typically, the
-    :data:`request` and :data:`session` proxies should be accessed
-    instead of the stack. It may be useful to access the stack in
-    extension code.
+    The current :class:`~flask.ctx.RequestContext`. If a request context
+    is not active, accessing attributes on this proxy will raise a
+    ``RuntimeError``.
 
-    The following attributes are always present on each layer of the
-    stack:
-
-    `app`
-      the active Flask application.
-
-    `url_adapter`
-      the URL adapter that was used to match the request.
-
-    `request`
-      the current request object.
-
-    `session`
-      the active session object.
-
-    `g`
-      an object with all the attributes of the :data:`flask.g` object.
-
-    `flashes`
-      an internal cache for the flashed messages.
-
-    Example usage::
-
-        from flask import _request_ctx_stack
-
-        def get_session():
-            ctx = _request_ctx_stack.top
-            if ctx is not None:
-                return ctx.session
+    This is an internal object that is essential to how Flask handles
+    requests. Accessing this should not be needed in most cases. Most
+    likely you want :data:`request` and :data:`session` instead.
 
 .. autoclass:: flask.ctx.AppContext
    :members:
 
-.. data:: _app_ctx_stack
+.. data:: flask.globals.app_ctx
 
-    The internal :class:`~werkzeug.local.LocalStack` that holds
-    :class:`~flask.ctx.AppContext` instances. Typically, the
-    :data:`current_app` and :data:`g` proxies should be accessed instead
-    of the stack. Extensions can access the contexts on the stack as a
-    namespace to store data.
+    The current :class:`~flask.ctx.AppContext`. If an app context is not
+    active, accessing attributes on this proxy will raise a
+    ``RuntimeError``.
 
-    .. versionadded:: 0.9
+    This is an internal object that is essential to how Flask handles
+    requests. Accessing this should not be needed in most cases. Most
+    likely you want :data:`current_app` and :data:`g` instead.
 
 .. autoclass:: flask.blueprints.BlueprintSetupState
    :members:
@@ -368,12 +343,13 @@ Useful Internals
 Signals
 -------
 
+Signals are provided by the `Blinker`_ library. See :doc:`signals` for an introduction.
+
+.. versionchanged:: 2.3
+    Signals are always available. Blinker is a required dependency, and
+    signal receivers may be ``async def`` functions.
+
 .. versionadded:: 0.6
-
-.. data:: signals.signals_available
-
-   ``True`` if the signaling system is available.  This is the case
-   when `blinker`_ is installed.
 
 The following signals exist in Flask:
 
@@ -562,17 +538,14 @@ The following signals exist in Flask:
 
 .. class:: signals.Namespace
 
-   An alias for :class:`blinker.base.Namespace` if blinker is available,
-   otherwise a dummy class that creates fake signals.  This class is
-   available for Flask extensions that want to provide the same fallback
-   system as Flask itself.
+   A :class:`blinker.base.Namespace` whose signals support ``async def``
+   receivers when sent with an ``_async_wrapper``, such as
+   :meth:`Flask.ensure_sync`.
 
    .. method:: signal(name, doc=None)
 
-      Creates a new signal for this namespace if blinker is available,
-      otherwise returns a fake signal that has a send method that will
-      do nothing but will fail with a :exc:`RuntimeError` for all other
-      operations, including connecting.
+      Creates a new signal for this namespace, or returns the existing
+      one with that name.
 
 
 .. _blinker: https://pypi.org/project/blinker/

@@ -202,7 +202,7 @@ contexts until the ``with`` block exits.
 Signals
 ~~~~~~~
 
-If :data:`~signals.signals_available` is true, the following signals are
+The following signals are
 sent:
 
 #.  :data:`request_started` is sent before the

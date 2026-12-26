@@ -1,17 +1,19 @@
+import inspect
 import typing as t
 from contextlib import contextmanager
+from contextlib import ExitStack
 from copy import copy
 from types import TracebackType
+from urllib.parse import urlsplit
 
 import werkzeug.test
 from click.testing import CliRunner
 from werkzeug.test import Client
-from werkzeug.urls import url_parse
 from werkzeug.wrappers import Request as BaseRequest
 
-from . import _request_ctx_stack
 from .cli import ScriptInfo
-from .json import dumps as json_dumps
+from .globals import _cv_app
+from .globals import _cv_request
 from .sessions import SessionMixin
 
 if t.TYPE_CHECKING:
@@ -67,7 +69,7 @@ class EnvironBuilder(werkzeug.test.EnvironBuilder):
             if url_scheme is None:
                 url_scheme = app.config["PREFERRED_URL_SCHEME"]
 
-            url = url_parse(path)
+            url = urlsplit(path)
             base_url = (
                 f"{url.scheme or url_scheme}://{url.netloc or http_host}"
                 f"/{app_root.lstrip('/')}"
@@ -87,8 +89,51 @@ class EnvironBuilder(werkzeug.test.EnvironBuilder):
         The serialization will be configured according to the config associated
         with this EnvironBuilder's ``app``.
         """
-        kwargs.setdefault("app", self.app)
-        return json_dumps(obj, **kwargs)
+        return self.app.json.dumps(obj, **kwargs)
+
+
+@contextmanager
+def _restore_context(ctx: t.Any) -> t.Iterator[None]:
+    """Make a preserved context current again without running its push
+    and pop logic, which already happened during the request.
+    """
+    from .ctx import AppContext
+
+    cv = _cv_app if isinstance(ctx, AppContext) else _cv_request
+    token = cv.set(ctx)
+
+    try:
+        yield
+    finally:
+        # If the context was already popped by something else, such as a
+        # streamed response being closed, don't restore it again.
+        if cv.get(None) is ctx:
+            cv.reset(token)
+
+
+_werkzeug_version = ""
+
+
+def _get_werkzeug_version() -> str:
+    """Get the installed Werkzeug version from package metadata, caching
+    the result. Falls back to ``werkzeug.__version__`` if the metadata is
+    not available.
+    """
+    global _werkzeug_version
+
+    if not _werkzeug_version:
+        from importlib import metadata
+
+        try:
+            _werkzeug_version = metadata.version("werkzeug")
+        except Exception:
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                _werkzeug_version = str(getattr(werkzeug, "__version__", ""))
+
+    return _werkzeug_version
 
 
 class FlaskClient(Client):
@@ -107,13 +152,15 @@ class FlaskClient(Client):
     """
 
     application: "Flask"
-    preserve_context = False
 
     def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
         super().__init__(*args, **kwargs)
+        self.preserve_context = False
+        self._new_contexts: t.List[t.Any] = []
+        self._context_stack = ExitStack()
         self.environ_base = {
             "REMOTE_ADDR": "127.0.0.1",
-            "HTTP_USER_AGENT": f"werkzeug/{werkzeug.__version__}",
+            "HTTP_USER_AGENT": f"Werkzeug/{_get_werkzeug_version()}",
         }
 
     @contextmanager
@@ -136,17 +183,30 @@ class FlaskClient(Client):
         :meth:`~flask.Flask.test_request_context` which are directly
         passed through.
         """
-        if self.cookie_jar is None:
-            raise RuntimeError(
-                "Session transactions only make sense with cookies enabled."
+        # new cookie interface for Werkzeug >= 2.3
+        cookie_storage = (
+            self._cookies if hasattr(self, "_cookies") else self.cookie_jar
+        )
+
+        if cookie_storage is None:
+            raise TypeError(
+                "Cookies are disabled. Create a client with 'use_cookies=True'."
             )
+
         app = self.application
-        environ_overrides = kwargs.setdefault("environ_overrides", {})
-        self.cookie_jar.inject_wsgi(environ_overrides)
-        outer_reqctx = _request_ctx_stack.top
-        with app.test_request_context(*args, **kwargs) as c:
+        ctx = app.test_request_context(*args, **kwargs)
+
+        if hasattr(self, "_add_cookies_to_wsgi"):
+            self._add_cookies_to_wsgi(ctx.request.environ)
+        else:
+            self.cookie_jar.inject_wsgi(ctx.request.environ)  # type: ignore
+
+        outer_reqctx = _cv_request.get(None)
+
+        with ctx:
             session_interface = app.session_interface
-            sess = session_interface.open_session(app, c.request)
+            sess = session_interface.open_session(app, ctx.request)
+
             if sess is None:
                 raise RuntimeError(
                     "Session backend did not open a session. Check the configuration"
@@ -159,66 +219,118 @@ class FlaskClient(Client):
             # behavior.  It's important to not use the push and pop
             # methods of the actual request context object since that would
             # mean that cleanup handlers are called
-            _request_ctx_stack.push(outer_reqctx)
+            token = _cv_request.set(outer_reqctx)  # type: ignore[arg-type]
+
             try:
                 yield sess
             finally:
-                _request_ctx_stack.pop()
+                _cv_request.reset(token)
 
             resp = app.response_class()
-            if not session_interface.is_null_session(sess):
-                session_interface.save_session(app, sess, resp)
-            headers = resp.get_wsgi_headers(c.request.environ)
-            self.cookie_jar.extract_wsgi(c.request.environ, headers)
+
+            if session_interface.is_null_session(sess):
+                return
+
+            session_interface.save_session(app, sess, resp)
+
+        if hasattr(self, "_update_cookies_from_response"):
+            server_name = ctx.request.host.partition(":")[0]
+            set_cookies = resp.headers.getlist("Set-Cookie")
+
+            update = self._update_cookies_from_response  # type: ignore
+
+            if "path" in inspect.signature(update).parameters:
+                # Werkzeug >= 2.3.3
+                update(server_name, ctx.request.path, set_cookies)
+            else:
+                # Werkzeug >= 2.3.0, < 2.3.3
+                update(server_name, set_cookies)
+        else:
+            headers = resp.get_wsgi_headers(ctx.request.environ)
+            self.cookie_jar.extract_wsgi(ctx.request.environ, headers)  # type: ignore
+
+    def _copy_environ(self, other):
+        out = {**self.environ_base, **other}
+
+        if self.preserve_context:
+            out["werkzeug.debug.preserve_context"] = self._new_contexts.append
+
+        return out
+
+    def _request_from_builder_args(self, args, kwargs):
+        kwargs["environ_base"] = self._copy_environ(kwargs.get("environ_base", {}))
+        builder = EnvironBuilder(self.application, *args, **kwargs)
+
+        try:
+            return builder.get_request()
+        finally:
+            builder.close()
 
     def open(  # type: ignore
         self,
         *args: t.Any,
-        as_tuple: bool = False,
         buffered: bool = False,
         follow_redirects: bool = False,
         **kwargs: t.Any,
     ) -> "Response":
-        # Same logic as super.open, but apply environ_base and preserve_context.
-        request = None
+        """Same as :meth:`werkzeug.test.Client.open`, but applies
+        :attr:`environ_base` and the Flask-specific request context
+        preservation.
 
-        def copy_environ(other):
-            return {
-                **self.environ_base,
-                **other,
-                "flask._preserve_context": self.preserve_context,
-            }
+        .. versionchanged:: 2.1
+            The ``as_tuple`` parameter was removed. Use
+            ``response.request.environ`` instead.
 
-        if not kwargs and len(args) == 1:
-            arg = args[0]
-
-            if isinstance(arg, werkzeug.test.EnvironBuilder):
-                builder = copy(arg)
-                builder.environ_base = copy_environ(builder.environ_base or {})
+        .. versionchanged:: 2.1
+            An existing :class:`~werkzeug.test.EnvironBuilder`, environ
+            dict, or request passed as the first argument is used even
+            if other keyword arguments are given, such as when a
+            subclass overrides ``open`` to set defaults. This allows
+            ``follow_redirects`` to work with such subclasses.
+        """
+        if args and isinstance(
+            args[0], (werkzeug.test.EnvironBuilder, dict, BaseRequest)
+        ):
+            if isinstance(args[0], werkzeug.test.EnvironBuilder):
+                builder = copy(args[0])
+                builder.environ_base = self._copy_environ(builder.environ_base or {})
                 request = builder.get_request()
-            elif isinstance(arg, dict):
+            elif isinstance(args[0], dict):
                 request = EnvironBuilder.from_environ(
-                    arg, app=self.application, environ_base=copy_environ({})
+                    args[0], app=self.application, environ_base=self._copy_environ({})
                 ).get_request()
-            elif isinstance(arg, BaseRequest):
-                request = copy(arg)
-                request.environ = copy_environ(request.environ)
+            else:
+                # isinstance(args[0], BaseRequest)
+                request = copy(args[0])
+                request.environ = self._copy_environ(request.environ)
+        else:
+            # request is None
+            request = self._request_from_builder_args(args, kwargs)
 
-        if request is None:
-            kwargs["environ_base"] = copy_environ(kwargs.get("environ_base", {}))
-            builder = EnvironBuilder(self.application, *args, **kwargs)
+        # Pop any previously preserved contexts. This prevents contexts
+        # from being preserved across redirects or multiple requests
+        # within a single block.
+        self._context_stack.close()
 
-            try:
-                request = builder.get_request()
-            finally:
-                builder.close()
+        try:
+            response = super().open(
+                request,
+                buffered=buffered,
+                follow_redirects=follow_redirects,
+            )
+        finally:
+            # Re-push contexts that were preserved during the request,
+            # even if an unhandled error was raised. The contexts were
+            # already torn down at the end of the request, they are only
+            # made current again so they can be inspected.
+            new_contexts = self._new_contexts[:]
+            self._new_contexts.clear()
 
-        return super().open(  # type: ignore
-            request,
-            as_tuple=as_tuple,
-            buffered=buffered,
-            follow_redirects=follow_redirects,
-        )
+            for ctx in new_contexts:
+                self._context_stack.enter_context(_restore_context(ctx))
+
+        response.json_module = self.application.json  # type: ignore[misc]
+        return response
 
     def __enter__(self) -> "FlaskClient":
         if self.preserve_context:
@@ -227,21 +339,13 @@ class FlaskClient(Client):
         return self
 
     def __exit__(
-        self, exc_type: type, exc_value: BaseException, tb: TracebackType
+        self,
+        exc_type: t.Optional[type],
+        exc_value: t.Optional[BaseException],
+        tb: t.Optional[TracebackType],
     ) -> None:
         self.preserve_context = False
-
-        # Normally the request context is preserved until the next
-        # request in the same thread comes. When the client exits we
-        # want to clean up earlier. Pop request contexts until the stack
-        # is empty or a non-preserved one is found.
-        while True:
-            top = _request_ctx_stack.top
-
-            if top is not None and top.preserved:
-                top.pop()
-            else:
-                break
+        self._context_stack.close()
 
 
 class FlaskCliRunner(CliRunner):

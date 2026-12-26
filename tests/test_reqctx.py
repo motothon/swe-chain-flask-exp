@@ -1,6 +1,7 @@
 import pytest
 
 import flask
+from flask.globals import request_ctx
 from flask.sessions import SecureCookieSessionInterface
 from flask.sessions import SessionInterface
 
@@ -111,7 +112,7 @@ def test_context_binding(app):
         assert index() == "Hello World!"
     with app.test_request_context("/meh"):
         assert meh() == "http://localhost/meh"
-    assert flask._request_ctx_stack.top is None
+    assert not flask.request
 
 
 def test_context_test(app):
@@ -147,7 +148,7 @@ class TestGreenletContextCopying:
         @app.route("/")
         def index():
             flask.session["fizz"] = "buzz"
-            reqctx = flask._request_ctx_stack.top.copy()
+            reqctx = request_ctx.copy()
 
             def g():
                 assert not flask.request
@@ -318,3 +319,88 @@ def test_normal_environ_completes():
 
     response = app.test_client().get("/", headers={"host": "xn--on-0ia.com"})
     assert response.status_code == 200
+
+
+def test_after_this_request_outside_request_context():
+    def f(response):
+        return response
+
+    with pytest.raises(RuntimeError, match="request context is active"):
+        flask.after_this_request(f)
+
+
+def test_copy_current_request_context_outside_request_context():
+    def f():
+        pass
+
+    with pytest.raises(RuntimeError, match="request context is active"):
+        flask.copy_current_request_context(f)
+
+
+def test_request_context_g_removed(app):
+    with app.test_request_context() as ctx:
+        flask.g.value = 1
+
+        with pytest.raises(AttributeError):
+            ctx.g  # noqa: B018
+
+        assert flask.g.value == 1
+
+
+def test_request_ctx_proxy(app):
+    assert not request_ctx
+
+    with pytest.raises(RuntimeError, match="request context"):
+        request_ctx.request
+
+    with app.test_request_context("/path") as ctx:
+        assert request_ctx._get_current_object() is ctx
+        assert request_ctx.request.path == "/path"
+
+    assert not request_ctx
+
+
+def test_nested_request_contexts_restore(app):
+    with app.test_request_context("/outer"):
+        with app.test_request_context("/inner"):
+            assert flask.request.path == "/inner"
+
+        assert flask.request.path == "/outer"
+
+    assert not flask.request
+    assert not flask.current_app
+
+
+def test_teardown_runs_once_per_push_level(app):
+    buffer = []
+
+    @app.teardown_request
+    def teardown(exc):
+        buffer.append(exc)
+
+    ctx = app.test_request_context()
+
+    with ctx:
+        with ctx:
+            pass
+
+        assert buffer == []
+
+    assert buffer == [None]
+
+
+def test_context_manager_exit_without_exception(app):
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        stack.enter_context(app.app_context())
+        stack.enter_context(app.test_request_context("/path"))
+        assert flask.request.path == "/path"
+
+    assert not flask.has_request_context()
+    assert not flask.has_app_context()
+
+    ctx = app.test_request_context()
+    ctx.__enter__()
+    ctx.__exit__(None, None, None)
+    assert not flask.has_request_context()

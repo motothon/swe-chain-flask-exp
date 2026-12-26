@@ -1,3 +1,5 @@
+import typing as t
+
 import pytest
 from werkzeug.exceptions import Forbidden
 from werkzeug.exceptions import HTTPException
@@ -19,9 +21,7 @@ def test_error_handler_no_match(app, client):
         assert isinstance(e, CustomException)
         return "custom"
 
-    with pytest.raises(
-        AssertionError, match="Custom exceptions must be subclasses of Exception."
-    ):
+    with pytest.raises(ValueError, match="is not a subclass of Exception."):
         app.register_error_handler(UnacceptableCustomException, None)
 
     @app.errorhandler(500)
@@ -287,3 +287,44 @@ class TestGenericHandlers:
         assert client.get("/error").data == b"direct KeyError"
         assert client.get("/abort").data == b"direct InternalServerError"
         assert client.get("/not-found").data == b"direct NotFound"
+
+
+def test_error_handler_decorator_returns_function(app, client):
+    class ErrorA(Exception):
+        pass
+
+    class ErrorB(Exception):
+        pass
+
+    def handle(e: t.Union[ErrorA, ErrorB]) -> str:
+        return f"handled {type(e).__name__}"
+
+    # The same function can be decorated multiple times.
+    assert app.errorhandler(ErrorA)(handle) is handle
+    assert app.errorhandler(ErrorB)(handle) is handle
+
+    @app.route("/a")
+    def a():
+        raise ErrorA()
+
+    @app.route("/b")
+    def b():
+        raise ErrorB()
+
+    assert client.get("/a").data == b"handled ErrorA"
+    assert client.get("/b").data == b"handled ErrorB"
+
+
+def test_typed_error_handler(app, client):
+    class CustomError(Exception):
+        pass
+
+    @app.errorhandler(CustomError)
+    def handle(e: CustomError) -> str:
+        return f"handled {type(e).__name__}"
+
+    @app.route("/")
+    def index():
+        raise CustomError()
+
+    assert client.get("/").data == b"handled CustomError"
