@@ -1,5 +1,15 @@
 .. currentmodule:: flask
 
+Version 2.2.4
+-------------
+
+Unreleased
+
+-   Update for compatibility with Werkzeug 2.3.
+-   ``session_transaction`` raises a ``TypeError`` instead of a
+    ``RuntimeError`` when cookies are disabled on the test client.
+
+
 Version 2.1.2
 -------------
 

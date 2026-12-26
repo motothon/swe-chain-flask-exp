@@ -153,6 +153,19 @@ class TestUrlFor:
 
         assert flask.url_for("index", _anchor="x y") == "/#x%20y"
 
+    def test_url_for_with_anchor_encoding(self, app, req_ctx):
+        @app.route("/")
+        def index():
+            return "42"
+
+        # Reserved fragment characters and existing escapes are kept, spaces,
+        # quotes, and non-ASCII text are percent-encoded as UTF-8.
+        assert (
+            flask.url_for("index", _anchor="a/b?c=d&e;f:g@h!$'()*+,%20")
+            == "/#a/b?c=d&e;f:g@h!$'()*+,%20"
+        )
+        assert flask.url_for("index", _anchor='x"<>ü') == "/#x%22%3C%3E%C3%BC"
+
     def test_url_for_with_scheme(self, app, req_ctx):
         @app.route("/")
         def index():

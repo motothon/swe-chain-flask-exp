@@ -261,10 +261,28 @@ def test_session_transactions_keep_context(app, client, req_ctx):
 
 def test_session_transaction_needs_cookies(app):
     c = app.test_client(use_cookies=False)
-    with pytest.raises(RuntimeError) as e:
+    with pytest.raises(TypeError, match="cookies"):
         with c.session_transaction():
             pass
-    assert "cookies" in str(e.value)
+
+
+def test_session_transaction_reads_session_set_by_app(app, client):
+    @app.route("/set")
+    def set_session():
+        flask.session["from_app"] = "yes"
+        return ""
+
+    @app.route("/get")
+    def get_session():
+        return flask.session.get("from_test", "missing")
+
+    client.get("/set")
+
+    with client.session_transaction() as sess:
+        assert sess["from_app"] == "yes"
+        sess["from_test"] = "ok"
+
+    assert client.get("/get").data == b"ok"
 
 
 def test_test_client_context_binding(app, client):
@@ -342,6 +360,15 @@ def test_full_url_request(app, client):
         assert rv.status_code == 200
         assert "gin" in flask.request.form
         assert "vodka" in flask.request.args
+
+
+def test_full_url_request_keeps_scheme_port_and_query(app, client):
+    @app.route("/a/b")
+    def index():
+        return flask.request.url
+
+    rv = client.get("https://example.com:8080/a/b?x=1&y=%20z")
+    assert rv.data == b"https://example.com:8080/a/b?x=1&y=%20z"
 
 
 def test_json_request_and_response(app, client):

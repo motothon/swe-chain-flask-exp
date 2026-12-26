@@ -3,11 +3,11 @@ from contextlib import contextmanager
 from contextlib import ExitStack
 from copy import copy
 from types import TracebackType
+from urllib.parse import urlsplit
 
 import werkzeug.test
 from click.testing import CliRunner
 from werkzeug.test import Client
-from werkzeug.urls import url_parse
 from werkzeug.wrappers import Request as BaseRequest
 
 from .cli import ScriptInfo
@@ -67,7 +67,7 @@ class EnvironBuilder(werkzeug.test.EnvironBuilder):
             if url_scheme is None:
                 url_scheme = app.config["PREFERRED_URL_SCHEME"]
 
-            url = url_parse(path)
+            url = urlsplit(path)
             base_url = (
                 f"{url.scheme or url_scheme}://{url.netloc or http_host}"
                 f"/{app_root.lstrip('/')}"
@@ -137,13 +137,24 @@ class FlaskClient(Client):
         :meth:`~flask.Flask.test_request_context` which are directly
         passed through.
         """
-        if self.cookie_jar is None:
-            raise RuntimeError(
+        if hasattr(self, "_cookies"):
+            cookies_disabled = self._cookies is None
+        else:
+            cookies_disabled = self.cookie_jar is None
+
+        if cookies_disabled:
+            raise TypeError(
                 "Session transactions only make sense with cookies enabled."
             )
+
         app = self.application
         environ_overrides = kwargs.setdefault("environ_overrides", {})
-        self.cookie_jar.inject_wsgi(environ_overrides)
+
+        if hasattr(self, "_add_cookies_to_wsgi"):
+            self._add_cookies_to_wsgi(environ_overrides)
+        else:
+            self.cookie_jar.inject_wsgi(environ_overrides)  # type: ignore[union-attr]
+
         outer_reqctx = _cv_request.get(None)
         with app.test_request_context(*args, **kwargs) as c:
             session_interface = app.session_interface
@@ -171,7 +182,17 @@ class FlaskClient(Client):
             if not session_interface.is_null_session(sess):
                 session_interface.save_session(app, sess, resp)
             headers = resp.get_wsgi_headers(c.request.environ)
-            self.cookie_jar.extract_wsgi(c.request.environ, headers)
+
+            if hasattr(self, "_update_cookies_from_response"):
+                self._update_cookies_from_response(
+                    c.request.host.partition(":")[0],
+                    c.request.path,
+                    headers.getlist("Set-Cookie"),
+                )
+            else:
+                self.cookie_jar.extract_wsgi(  # type: ignore[union-attr]
+                    c.request.environ, headers
+                )
 
     def _copy_environ(self, other):
         out = {**self.environ_base, **other}
