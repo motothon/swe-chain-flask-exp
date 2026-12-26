@@ -1,5 +1,30 @@
 .. currentmodule:: flask
 
+Version 2.0.2
+-------------
+
+Unreleased
+
+-   Fix type annotation for ``teardown_*`` methods.
+-   Fix type annotation for ``before_request`` and ``before_app_request``
+    decorators.
+-   Fixed the issue where typing requires template global
+    decorators to accept functions with no arguments.
+-   Support View and MethodView instances with async handlers.
+-   Enhance typing of ``app.errorhandler`` decorator so a handler for a
+    specific exception class can annotate its argument with that class.
+-   Fix registering a blueprint twice with differing names.
+-   Fix serialization of ``Decimal`` values in JSON.
+-   Fix CLI lazy loading so the original error is raised instead of a
+    secondary error. ``NoAppException`` errors from app discovery no
+    longer show a misleading chained exception.
+-   Fix CLI loading an app factory such as ``create_app(**kwargs)``.
+-   Fix the order of ``before_request`` and other callbacks that trigger
+    before the view returns. They are called from the app down to the
+    closest nested blueprint.
+-   ``static_folder`` accepts ``os.PathLike`` values in type hints.
+
+
 Version 2.0.1
 -------------
 

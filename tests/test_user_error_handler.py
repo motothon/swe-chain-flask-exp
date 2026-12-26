@@ -287,3 +287,30 @@ class TestGenericHandlers:
         assert client.get("/error").data == b"direct KeyError"
         assert client.get("/abort").data == b"direct InternalServerError"
         assert client.get("/not-found").data == b"direct NotFound"
+
+
+def test_specific_exception_handler_typed(app, client):
+    class CustomError(Exception):
+        def __init__(self, detail: str) -> None:
+            self.detail = detail
+
+    @app.errorhandler(CustomError)
+    def handle_custom(e: CustomError):
+        return e.detail, 400
+
+    def handle_404(e: NotFound):
+        return "nf", 404
+
+    app.register_error_handler(404, handle_404)
+
+    @app.route("/")
+    def index():
+        raise CustomError("detail")
+
+    rv = client.get("/")
+    assert rv.status_code == 400
+    assert rv.data == b"detail"
+    assert client.get("/missing").data == b"nf"
+
+    with pytest.raises(KeyError):
+        app.register_error_handler(999, handle_404)

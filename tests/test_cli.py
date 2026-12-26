@@ -670,3 +670,83 @@ def test_click_7_deprecated():
             pytest.deprecated_call(cli_main, match=".* Click 7 is deprecated")
         else:
             cli_main()
+
+
+def test_find_best_app_factory_var_kwargs(recwarn):
+    script_info = ScriptInfo()
+
+    class Module:
+        @staticmethod
+        def create_app(**kwargs):
+            assert kwargs == {}
+            return Flask("appname")
+
+    app = find_best_app(script_info, Module)
+    assert isinstance(app, Flask)
+    assert app.name == "appname"
+    assert not [w for w in recwarn if issubclass(w.category, DeprecationWarning)]
+
+
+def test_find_best_app_factory_var_args_not_given_script_info(recwarn):
+    script_info = ScriptInfo()
+
+    class Module:
+        @staticmethod
+        def create_app(*args):
+            assert args == ()
+            return Flask("appname")
+
+    app = find_best_app(script_info, Module)
+    assert app.name == "appname"
+
+
+@pytest.mark.parametrize(
+    "iname,aname",
+    [
+        ("cliapp.app", "notanapp"),
+        ("cliapp.app", "app.app"),
+        ("cliapp.app", "app("),
+        ("cliapp.app", "create_app(foo)"),
+        ("cliapp.factory", "no_app"),
+        ("cliapp.factory", 'create_app2("foo")'),
+        ("cliapp.importerrorapp", None),
+        ("notanapp.py", None),
+    ],
+)
+def test_locate_app_errors_suppress_context(test_apps, iname, aname):
+    info = ScriptInfo()
+
+    with pytest.raises(NoAppException) as excinfo:
+        locate_app(info, iname, aname)
+
+    # No misleading chained exception is attached to the error.
+    exc = excinfo.value
+    assert exc.__cause__ is None
+    assert exc.__context__ is None or exc.__suppress_context__
+
+
+def test_dispatching_app_lazy_preserves_original_error():
+    from flask.cli import DispatchingApp
+
+    class AppLoadError(Exception):
+        pass
+
+    def loader():
+        raise AppLoadError("real error")
+
+    import threading
+    import time
+
+    app = DispatchingApp(loader, use_eager_loading=False)
+
+    # Wait for the background loading thread to finish.
+    deadline = time.monotonic() + 5
+    while app._bg_loading_exc is None and threading.active_count() > 1:
+        if time.monotonic() > deadline:
+            break
+        time.sleep(0.01)
+
+    assert isinstance(app._bg_loading_exc, AppLoadError)
+
+    with pytest.raises(AppLoadError, match="real error"):
+        app({}, lambda *a: None)

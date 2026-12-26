@@ -400,3 +400,21 @@ def test_html_method():
 
     result = json.dumps(ObjectWithHTML())
     assert result == '"<p>test</p>"'
+
+
+def test_json_decimal():
+    from decimal import Decimal
+
+    assert flask.json.dumps(Decimal("0.003")) == '"0.003"'
+    assert flask.json.dumps({"v": Decimal("1.10")}) == '{"v": "1.10"}'
+
+
+def test_jsonify_decimal(app, client):
+    from decimal import Decimal
+
+    @app.route("/")
+    def index():
+        return flask.jsonify(value=Decimal("12.3456789012345678901234567890"))
+
+    rv = client.get("/")
+    assert rv.get_json() == {"value": "12.3456789012345678901234567890"}
