@@ -5,6 +5,7 @@ import platform
 import re
 import sys
 import traceback
+import typing as t
 from contextlib import ExitStack
 from functools import update_wrapper
 from operator import attrgetter
@@ -399,20 +400,13 @@ def _plugin_entry_points():
     """Return the entry points registered in the ``flask.commands``
     group by installed distributions.
     """
-    if sys.version_info >= (3, 10):
-        from importlib import metadata
+    from importlib import metadata
 
+    if sys.version_info >= (3, 10):
         return metadata.entry_points(group="flask.commands")
 
-    if sys.version_info >= (3, 8):
-        from importlib import metadata
-
-        # Before 3.10, entry_points() returns a dict of groups.
-        return metadata.entry_points().get("flask.commands", ())
-
-    import importlib_metadata
-
-    return importlib_metadata.entry_points(group="flask.commands")
+    # Before 3.10, entry_points() returns a dict of groups.
+    return metadata.entry_points().get("flask.commands", ())
 
 
 def _set_app(ctx, param, value):
@@ -1012,7 +1006,7 @@ def shell_command() -> None:
 @click.option(
     "--sort",
     "-s",
-    type=click.Choice(("endpoint", "methods", "rule", "match")),
+    type=click.Choice(("endpoint", "methods", "domain", "rule", "match")),
     default="endpoint",
     help=(
         'Method to sort routes by. "match" is the order that Flask will match '
@@ -1030,31 +1024,51 @@ def routes_command(sort: str, all_methods: bool) -> None:
         return
 
     ignored_methods = set(() if all_methods else ("HEAD", "OPTIONS"))
+    host_matching = current_app.url_map.host_matching
+
+    def domain(rule: t.Any) -> str:
+        return (rule.host if host_matching else rule.subdomain) or ""
+
+    has_domain = any(domain(rule) for rule in rules)
 
     if sort in ("endpoint", "rule"):
         rules = sorted(rules, key=attrgetter(sort))
     elif sort == "methods":
         rules = sorted(rules, key=lambda rule: sorted(rule.methods))  # type: ignore
+    elif sort == "domain":
+        rules = sorted(rules, key=domain)
 
-    rule_methods = [
-        ", ".join(sorted(rule.methods - ignored_methods))  # type: ignore
-        for rule in rules
+    headers = ["Endpoint", "Methods"]
+
+    if has_domain:
+        headers.append("Host" if host_matching else "Subdomain")
+
+    headers.append("Rule")
+    rows = []
+
+    for rule in rules:
+        row = [
+            rule.endpoint,
+            ", ".join(sorted(rule.methods - ignored_methods)),  # type: ignore
+        ]
+
+        if has_domain:
+            row.append(domain(rule))
+
+        row.append(rule.rule)
+        rows.append(row)
+
+    widths = [
+        max([len(header)] + [len(row[i]) for row in rows])
+        for i, header in enumerate(headers)
     ]
+    template = "  ".join(f"{{{i}:<{w}}}" for i, w in enumerate(widths))
 
-    headers = ("Endpoint", "Methods", "Rule")
-    widths = (
-        max(len(rule.endpoint) for rule in rules),
-        max(len(methods) for methods in rule_methods),
-        max(len(rule.rule) for rule in rules),
-    )
-    widths = [max(len(h), w) for h, w in zip(headers, widths)]
-    row = "{{0:<{0}}}  {{1:<{1}}}  {{2:<{2}}}".format(*widths)
+    click.echo(template.format(*headers).strip())
+    click.echo(template.format(*("-" * width for width in widths)))
 
-    click.echo(row.format(*headers).strip())
-    click.echo(row.format(*("-" * width for width in widths)))
-
-    for rule, methods in zip(rules, rule_methods):
-        click.echo(row.format(rule.endpoint, methods, rule.rule).rstrip())
+    for row in rows:
+        click.echo(template.format(*row).rstrip())
 
 
 cli = FlaskGroup(

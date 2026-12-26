@@ -54,21 +54,16 @@ def test_json_as_unicode(test_value, expected, app, app_ctx):
     assert rv == expected
 
 
-@pytest.mark.parametrize(
-    "test_value,expected", [(True, '"\\u2603"'), (False, '"\u2603"')]
-)
-def test_json_as_ascii_config_deprecated(test_value, expected, app, app_ctx):
-    app.config["JSON_AS_ASCII"] = test_value
-
-    with pytest.deprecated_call():
-        assert flask.json.dumps("\N{SNOWMAN}") == expected
-
-
-def test_json_sort_keys_config_deprecated(app, app_ctx):
+def test_json_removed_config_keys_ignored(app, app_ctx):
+    """``JSON_AS_ASCII`` and ``JSON_SORT_KEYS`` no longer affect output,
+    the provider attributes do.
+    """
+    app.config["JSON_AS_ASCII"] = False
     app.config["JSON_SORT_KEYS"] = False
-
-    with pytest.deprecated_call():
-        assert flask.json.dumps({"b": 1, "a": 2}) == '{"b": 1, "a": 2}'
+    assert flask.json.dumps("\N{SNOWMAN}") == '"\\u2603"'
+    assert flask.json.dumps({"b": 1, "a": 2}) == '{"a": 2, "b": 1}'
+    app.json.sort_keys = False
+    assert flask.json.dumps({"b": 1, "a": 2}) == '{"b": 1, "a": 2}'
 
 
 def test_json_dump_to_file(app, app_ctx):
@@ -189,9 +184,6 @@ def test_jsonify_aware_datetimes(tz):
     expected = dt.astimezone(gmt).strftime('"%a, %d %b %Y %H:%M:%S %Z"')
     assert flask.json.dumps(dt) == expected
 
-    with pytest.deprecated_call():
-        assert flask.json.JSONEncoder().encode(dt) == expected
-
 
 def test_jsonify_uuid_types(app, client):
     """Test jsonify with uuid.UUID types"""
@@ -233,94 +225,6 @@ def test_tojson_filter(app, req_ctx):
         'const data = {"name": "\\u003c/script\\u003e",'
         ' "time": "Mon, 01 Feb 2021 07:15:00 GMT"};'
     )
-
-
-def test_json_customization(app, client):
-    class X:  # noqa: B903, for Python2 compatibility
-        def __init__(self, val):
-            self.val = val
-
-    class MyEncoder(flask.json.JSONEncoder):
-        def default(self, o):
-            if isinstance(o, X):
-                return f"<{o.val}>"
-            return flask.json.JSONEncoder.default(self, o)
-
-    class MyDecoder(flask.json.JSONDecoder):
-        def __init__(self, *args, **kwargs):
-            kwargs.setdefault("object_hook", self.object_hook)
-            flask.json.JSONDecoder.__init__(self, *args, **kwargs)
-
-        def object_hook(self, obj):
-            if len(obj) == 1 and "_foo" in obj:
-                return X(obj["_foo"])
-            return obj
-
-    with pytest.deprecated_call():
-        app.json_encoder = MyEncoder
-
-    with pytest.deprecated_call():
-        app.json_decoder = MyDecoder
-
-    @app.route("/", methods=["POST"])
-    def index():
-        return flask.json.dumps(flask.request.get_json()["x"])
-
-    with pytest.deprecated_call():
-        rv = client.post(
-            "/",
-            data=flask.json.dumps({"x": {"_foo": 42}}),
-            content_type="application/json",
-        )
-    assert rv.data == b'"<42>"'
-
-
-def test_blueprint_json_customization(app, client):
-    class X:
-        __slots__ = ("val",)
-
-        def __init__(self, val):
-            self.val = val
-
-    class MyEncoder(flask.json.JSONEncoder):
-        def default(self, o):
-            if isinstance(o, X):
-                return f"<{o.val}>"
-
-            return flask.json.JSONEncoder.default(self, o)
-
-    class MyDecoder(flask.json.JSONDecoder):
-        def __init__(self, *args, **kwargs):
-            kwargs.setdefault("object_hook", self.object_hook)
-            flask.json.JSONDecoder.__init__(self, *args, **kwargs)
-
-        def object_hook(self, obj):
-            if len(obj) == 1 and "_foo" in obj:
-                return X(obj["_foo"])
-
-            return obj
-
-    bp = flask.Blueprint("bp", __name__)
-    with pytest.deprecated_call():
-        bp.json_encoder = MyEncoder
-
-    with pytest.deprecated_call():
-        bp.json_decoder = MyDecoder
-
-    @bp.route("/bp", methods=["POST"])
-    def index():
-        return flask.json.dumps(flask.request.get_json()["x"])
-
-    app.register_blueprint(bp)
-
-    with pytest.deprecated_call():
-        rv = client.post(
-            "/bp",
-            data=flask.json.dumps({"x": {"_foo": 42}}),
-            content_type="application/json",
-        )
-
-    assert rv.data == b'"<42>"'
 
 
 def test_json_provider_customization(app, client):
@@ -506,37 +410,6 @@ def test_default_loads_skips_noop_decoder(app, monkeypatch):
     assert all("cls" not in kwargs for kwargs in calls)
 
 
-def test_custom_decoder_still_passed(app, monkeypatch):
-    class MyDecoder(flask.json.JSONDecoder):
-        def __init__(self, *args, **kwargs):
-            kwargs.setdefault("object_hook", lambda obj: {"hooked": True})
-            super().__init__(*args, **kwargs)
-
-    with pytest.deprecated_call():
-        app.json_decoder = MyDecoder
-
-    calls = _record_kwargs(monkeypatch, "loads")
-
-    with app.app_context(), pytest.deprecated_call():
-        assert flask.json.loads('{"a": 1}') == {"hooked": True}
-
-    assert calls[0]["cls"] is MyDecoder
-
-
-def test_stdlib_encoder_skips_cls(app, monkeypatch):
-    import json as stdlib_json
-
-    with pytest.deprecated_call():
-        app.json_encoder = stdlib_json.JSONEncoder
-
-    calls = _record_kwargs(monkeypatch, "dumps")
-
-    with app.app_context(), pytest.deprecated_call():
-        assert flask.json.dumps({"a": 1}) == '{"a": 1}'
-
-    assert "cls" not in calls[0]
-
-
 def test_default_provider_uses_default_function(app, monkeypatch):
     calls = _record_kwargs(monkeypatch, "dumps")
 
@@ -583,8 +456,8 @@ def test_json_load_utf8_bytes(app, app_ctx):
 def test_loads_str_and_bytes(app, data):
     assert app.json.loads(data) == {"a": "ä"}
 
-    with pytest.deprecated_call():
-        assert json.loads(data, app=app) == {"a": "ä"}
+    with app.app_context():
+        assert json.loads(data) == {"a": "ä"}
 
 
 def test_loads_type_hint_accepts_bytes():
@@ -658,21 +531,12 @@ def test_dumps_outside_app_context_uses_defaults():
         json.dumps(object())
 
 
-def test_app_argument_deprecated(app):
-    with pytest.deprecated_call():
-        assert json.dumps({"a": 1}, app=app) == '{"a": 1}'
-
-
-def test_htmlsafe_dumps_deprecated(app_ctx):
-    with pytest.deprecated_call():
-        assert json.htmlsafe_dumps("<") == '"\\u003c"'
-
-    out = io.StringIO()
-
-    with pytest.deprecated_call():
-        json.htmlsafe_dump("<", out)
-
-    assert out.getvalue() == '"\\u003c"'
+def test_app_argument_removed(app):
+    """The ``app`` parameter was removed. Outside an app context the
+    keyword goes to the stdlib function, which rejects it.
+    """
+    with pytest.raises(TypeError):
+        json.dumps({"a": 1}, app=app)
 
 
 def test_tojson_filter_uses_app_provider(app, app_ctx):
@@ -688,91 +552,3 @@ def test_test_client_response_json_uses_app_provider(app, client):
 
     app.json = _ReprProvider(app)
     assert client.get("/").json == {"loaded": "dumped:{'a': 1}"}
-
-
-def test_default_json_coder_attrs_usable(app):
-    # Legacy extensions read the deprecated attributes and use them
-    # without the app having customized them.
-    import json as stdlib_json
-
-    with pytest.deprecated_call():
-        encoder = app.json_encoder
-
-    with pytest.deprecated_call():
-        decoder = app.json_decoder
-
-    assert encoder is flask.json.JSONEncoder
-    assert decoder is flask.json.JSONDecoder
-
-    class LegacyEncoder(encoder):
-        pass
-
-    with pytest.deprecated_call():
-        assert stdlib_json.dumps({"a": uuid.UUID(int=1)}, cls=LegacyEncoder) == (
-            '{"a": "00000000-0000-0000-0000-000000000001"}'
-        )
-
-    with pytest.deprecated_call():
-        assert stdlib_json.loads('{"a": 1}', cls=decoder) == {"a": 1}
-
-
-def test_blueprint_json_coder_attrs_default_none(app, client):
-    bp = flask.Blueprint("bp", __name__)
-
-    with pytest.deprecated_call():
-        assert bp.json_encoder is None
-
-    with pytest.deprecated_call():
-        assert bp.json_decoder is None
-
-    class AppEncoder(flask.json.JSONEncoder):
-        def default(self, o):
-            return "app"
-
-    class BpEncoder(flask.json.JSONEncoder):
-        def default(self, o):
-            return "bp"
-
-    other = flask.Blueprint("other", __name__)
-
-    with pytest.deprecated_call():
-        app.json_encoder = AppEncoder
-        bp.json_encoder = BpEncoder
-
-    @bp.route("/bp")
-    def bp_index():
-        return flask.json.dumps(object())
-
-    @other.route("/other")
-    def other_index():
-        return flask.json.dumps(object())
-
-    @app.route("/")
-    def index():
-        return flask.json.dumps(object())
-
-    app.register_blueprint(bp)
-    app.register_blueprint(other)
-
-    with pytest.deprecated_call():
-        assert client.get("/bp").data == b'"bp"'
-        assert client.get("/other").data == b'"app"'
-        assert client.get("/").data == b'"app"'
-
-
-def test_json_coder_attrs_reset_to_default(app, client):
-    class AppEncoder(flask.json.JSONEncoder):
-        def default(self, o):
-            return "app"
-
-    with pytest.deprecated_call():
-        app.json_encoder = AppEncoder
-        assert app.json_encoder is AppEncoder
-        app.json_encoder = None
-        assert app.json_encoder is flask.json.JSONEncoder
-
-    @app.route("/")
-    def index():
-        return flask.json.dumps(uuid.UUID(int=1))
-
-    assert client.get("/").data == b'"00000000-0000-0000-0000-000000000001"'

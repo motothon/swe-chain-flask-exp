@@ -768,12 +768,6 @@ def test_app_request_processing(app, client):
     bp = flask.Blueprint("bp", __name__)
     evts = []
 
-    with pytest.deprecated_call():
-
-        @bp.before_app_first_request
-        def before_first_request():
-            evts.append("first")
-
     @bp.before_app_request
     def before_app():
         evts.append("before")
@@ -801,12 +795,12 @@ def test_app_request_processing(app, client):
     # first request
     resp = client.get("/").data
     assert resp == b"request|after"
-    assert evts == ["first", "before", "after", "teardown"]
+    assert evts == ["before", "after", "teardown"]
 
     # second request
     resp = client.get("/").data
     assert resp == b"request|after"
-    assert evts == ["first"] + ["before", "after", "teardown"] * 2
+    assert evts == ["before", "after", "teardown"] * 2
 
 
 def test_app_url_processors(app, client):
@@ -1271,7 +1265,7 @@ def test_nested_callback_order(app, client):
         assert flask.render_template_string("{{ owner }}") == "app"
 
 
-def test_blueprint_setup_after_registration_warns(app, client):
+def test_blueprint_setup_after_registration_raises(app, client):
     bp = flask.Blueprint("late", __name__)
 
     @bp.route("/")
@@ -1280,13 +1274,16 @@ def test_blueprint_setup_after_registration_warns(app, client):
 
     app.register_blueprint(bp)
 
-    with pytest.warns(UserWarning, match="setup method 'route'"):
+    with pytest.raises(AssertionError, match="setup method 'route'") as e:
 
         @bp.route("/late")
         def late():
             return "late"
 
-    with pytest.warns(UserWarning, match="setup method 'before_app_request'"):
+    assert "blueprint 'late'" in str(e.value)
+    assert "has already been registered at least once" in str(e.value)
+
+    with pytest.raises(AssertionError, match="setup method 'before_app_request'"):
         bp.before_app_request(lambda: None)
 
     # The late changes are not applied to the app it was registered on.

@@ -1,7 +1,6 @@
 import gc
 import re
 import sys
-import time
 import uuid
 import weakref
 from datetime import datetime
@@ -16,6 +15,8 @@ from werkzeug.exceptions import NotFound
 from werkzeug.http import parse_date
 from werkzeug.routing import BuildError
 from werkzeug.routing import RequestRedirect
+
+from markupsafe import Markup
 
 import flask
 
@@ -254,30 +255,31 @@ def test_session(app, client):
     assert client.get("/get").data == b"42"
 
 
-def test_session_using_server_name(app, client):
-    app.config.update(SERVER_NAME="example.com")
+@pytest.mark.parametrize(
+    ("server_name", "url"),
+    [
+        ("example.com", "http://example.com/"),
+        ("example.com:8080", "http://example.com:8080/"),
+        ("localhost:5000", "http://localhost:5000/"),
+        ("127.0.0.1:5000", "http://127.0.0.1:5000/"),
+    ],
+)
+def test_session_cookie_host_only_by_default(app, client, server_name, url):
+    """SERVER_NAME no longer sets the cookie domain, and localhost or IP
+    names don't warn. Any warning fails the test (filterwarnings=error).
+    """
+    app.config.update(SERVER_NAME=server_name)
 
     @app.route("/")
     def index():
         flask.session["testing"] = 42
         return "Hello World"
 
-    rv = client.get("/", "http://example.com/")
-    assert "domain=.example.com" in rv.headers["set-cookie"].lower()
-    assert "httponly" in rv.headers["set-cookie"].lower()
-
-
-def test_session_using_server_name_and_port(app, client):
-    app.config.update(SERVER_NAME="example.com:8080")
-
-    @app.route("/")
-    def index():
-        flask.session["testing"] = 42
-        return "Hello World"
-
-    rv = client.get("/", "http://example.com:8080/")
-    assert "domain=.example.com" in rv.headers["set-cookie"].lower()
-    assert "httponly" in rv.headers["set-cookie"].lower()
+    rv = client.get("/", url)
+    cookie = rv.headers["set-cookie"].lower()
+    assert "domain" not in cookie
+    assert "httponly" in cookie
+    assert app.config["SESSION_COOKIE_DOMAIN"] is None
 
 
 def test_session_using_server_name_port_and_path(app, client):
@@ -289,9 +291,20 @@ def test_session_using_server_name_port_and_path(app, client):
         return "Hello World"
 
     rv = client.get("/", "http://example.com:8080/foo")
-    assert "domain=example.com" in rv.headers["set-cookie"].lower()
+    assert "domain" not in rv.headers["set-cookie"].lower()
     assert "path=/foo" in rv.headers["set-cookie"].lower()
-    assert "httponly" in rv.headers["set-cookie"].lower()
+
+
+def test_session_cookie_domain_explicit(app, client):
+    app.config.update(SERVER_NAME="example.com", SESSION_COOKIE_DOMAIN="example.com")
+
+    @app.route("/")
+    def index():
+        flask.session["testing"] = 42
+        return "Hello World"
+
+    rv = client.get("/", "http://example.com/")
+    assert "domain=example.com" in rv.headers["set-cookie"].lower()
 
 
 def test_session_using_application_root(app, client):
@@ -401,34 +414,6 @@ def test_session_using_samesite_attribute(app, client):
     assert "samesite=lax" in cookie
 
 
-def test_session_localhost_warning(recwarn, app, client):
-    app.config.update(SERVER_NAME="localhost:5000")
-
-    @app.route("/")
-    def index():
-        flask.session["testing"] = 42
-        return "testing"
-
-    rv = client.get("/", "http://localhost:5000/")
-    assert "domain" not in rv.headers["set-cookie"].lower()
-    w = recwarn.pop(UserWarning)
-    assert "'localhost' is not a valid cookie domain" in str(w.message)
-
-
-def test_session_ip_warning(recwarn, app, client):
-    app.config.update(SERVER_NAME="127.0.0.1:5000")
-
-    @app.route("/")
-    def index():
-        flask.session["testing"] = 42
-        return "testing"
-
-    rv = client.get("/", "http://127.0.0.1:5000/")
-    assert "domain=127.0.0.1" in rv.headers["set-cookie"].lower()
-    w = recwarn.pop(UserWarning)
-    assert "cookie domain is an IP" in str(w.message)
-
-
 def test_missing_session(app):
     app.secret_key = None
 
@@ -496,7 +481,7 @@ def test_session_special_types(app, client):
     def dump_session_contents():
         flask.session["t"] = (1, 2, 3)
         flask.session["b"] = b"\xff"
-        flask.session["m"] = flask.Markup("<html>")
+        flask.session["m"] = Markup("<html>")
         flask.session["u"] = the_uuid
         flask.session["d"] = now
         flask.session["t_tag"] = {" t": "not-a-tuple"}
@@ -510,8 +495,8 @@ def test_session_special_types(app, client):
         assert s["t"] == (1, 2, 3)
         assert type(s["b"]) == bytes
         assert s["b"] == b"\xff"
-        assert type(s["m"]) == flask.Markup
-        assert s["m"] == flask.Markup("<html>")
+        assert type(s["m"]) == Markup
+        assert s["m"] == Markup("<html>")
         assert s["u"] == the_uuid
         assert s["d"] == now
         assert s["t_tag"] == {" t": "not-a-tuple"}
@@ -648,7 +633,7 @@ def test_session_vary_cookie_on_clear(app, client):
     assert rv.headers.get_all("Vary") == ["Cookie"]
 
 
-def test_session_vary_cookie_on_refresh(app, client):
+def test_session_vary_cookie_only_when_accessed(app, client):
     app.config["SESSION_REFRESH_EACH_REQUEST"] = True
 
     @app.route("/login")
@@ -661,8 +646,17 @@ def test_session_vary_cookie_on_refresh(app, client):
     def untouched():
         return ""
 
+    @app.route("/read")
+    def read():
+        return flask.session["user"]
+
     client.get("/login")
     rv = client.get("/untouched")
+    # The cookie is refreshed, but the view didn't access the session.
+    assert "session=" in rv.headers["Set-Cookie"]
+    assert "Vary" not in rv.headers
+
+    rv = client.get("/read")
     assert "session=" in rv.headers["Set-Cookie"]
     assert rv.headers.get_all("Vary") == ["Cookie"]
 
@@ -702,7 +696,7 @@ def test_extended_flashing(app):
     def index():
         flask.flash("Hello World")
         flask.flash("Hello World", "error")
-        flask.flash(flask.Markup("<em>Testing</em>"), "warning")
+        flask.flash(Markup("<em>Testing</em>"), "warning")
         return ""
 
     @app.route("/test/")
@@ -711,7 +705,7 @@ def test_extended_flashing(app):
         assert list(messages) == [
             "Hello World",
             "Hello World",
-            flask.Markup("<em>Testing</em>"),
+            Markup("<em>Testing</em>"),
         ]
         return ""
 
@@ -722,7 +716,7 @@ def test_extended_flashing(app):
         assert list(messages) == [
             ("message", "Hello World"),
             ("error", "Hello World"),
-            ("warning", flask.Markup("<em>Testing</em>")),
+            ("warning", Markup("<em>Testing</em>")),
         ]
         return ""
 
@@ -741,7 +735,7 @@ def test_extended_flashing(app):
         )
         assert list(messages) == [
             ("message", "Hello World"),
-            ("warning", flask.Markup("<em>Testing</em>")),
+            ("warning", Markup("<em>Testing</em>")),
         ]
         return ""
 
@@ -750,7 +744,7 @@ def test_extended_flashing(app):
         messages = flask.get_flashed_messages(category_filter=["message", "warning"])
         assert len(messages) == 2
         assert messages[0] == "Hello World"
-        assert messages[1] == flask.Markup("<em>Testing</em>")
+        assert messages[1] == Markup("<em>Testing</em>")
         return ""
 
     # Create new test client on each test to clean flashed messages.
@@ -1407,20 +1401,6 @@ def test_jsonify_prettyprint_in_debug_unless_compact(app, req_ctx):
     assert flask.jsonify({"a": 1}).data == b'{"a":1}\n'
 
 
-@pytest.mark.parametrize(
-    ("key", "value", "expect"),
-    [
-        ("JSONIFY_PRETTYPRINT_REGULAR", True, b'{\n  "a": 1\n}\n'),
-        ("JSONIFY_PRETTYPRINT_REGULAR", False, b'{"a":1}\n'),
-    ],
-)
-def test_jsonify_deprecated_prettyprint_config(app, req_ctx, key, value, expect):
-    app.config[key] = value
-
-    with pytest.deprecated_call():
-        assert flask.jsonify({"a": 1}).data == expect
-
-
 def test_jsonify_mimetype(app, req_ctx):
     app.json.mimetype = "application/vnd.api+json"
     msg = {"msg": {"submsg": "W00t"}}
@@ -1428,13 +1408,13 @@ def test_jsonify_mimetype(app, req_ctx):
     assert rv.mimetype == "application/vnd.api+json"
 
 
-def test_jsonify_mimetype_deprecated_config(app, req_ctx):
+def test_jsonify_ignores_removed_config_keys(app, req_ctx):
+    """The 2.2 ``JSONIFY_*`` keys no longer change the provider's output."""
     app.config["JSONIFY_MIMETYPE"] = "application/vnd.api+json"
-
-    with pytest.deprecated_call():
-        rv = flask.jsonify({"a": 1})
-
-    assert rv.mimetype == "application/vnd.api+json"
+    app.config["JSONIFY_PRETTYPRINT_REGULAR"] = True
+    rv = flask.jsonify({"a": 1})
+    assert rv.mimetype == "application/json"
+    assert rv.data == b'{"a":1}\n'
 
 
 @pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
@@ -1790,7 +1770,6 @@ def test_no_setup_after_first_request(app, client, debug):
     def index():
         return "Awesome"
 
-    assert not app.got_first_request
     assert client.get("/").data == b"Awesome"
 
     with pytest.raises(AssertionError) as e:
@@ -1808,7 +1787,16 @@ def test_no_setup_after_first_request(app, client, debug):
         app.before_request(lambda: None)
 
     assert client.get("/foo").status_code == 404
-    assert app.got_first_request
+
+
+def test_got_first_request_deprecated(app, client):
+    with pytest.deprecated_call():
+        assert not app.got_first_request
+
+    client.get("/")
+
+    with pytest.deprecated_call(match="got_first_request"):
+        assert app.got_first_request
 
 
 def test_setup_allowed_before_first_request(app, client):
@@ -1824,43 +1812,6 @@ def test_setup_allowed_before_first_request(app, client):
         return "Later"
 
     assert client.get("/later").data == b"Later"
-
-
-def test_before_first_request_functions(app, client):
-    got = []
-
-    with pytest.deprecated_call():
-
-        @app.before_first_request
-        def foo():
-            got.append(42)
-
-    client.get("/")
-    assert got == [42]
-    client.get("/")
-    assert got == [42]
-    assert app.got_first_request
-
-
-def test_before_first_request_functions_concurrent(app, client):
-    got = []
-
-    with pytest.deprecated_call():
-
-        @app.before_first_request
-        def foo():
-            time.sleep(0.2)
-            got.append(42)
-
-    def get_and_assert():
-        client.get("/")
-        assert got == [42]
-
-    t = Thread(target=get_and_assert)
-    t.start()
-    get_and_assert()
-    t.join()
-    assert app.got_first_request
 
 
 @pytest.mark.parametrize("code", [301, 302, 303])
@@ -2353,47 +2304,23 @@ def test_invalid_return_type_message_lists_list(app, client):
     assert "dict, list, tuple with headers or status" in str(e.value)
 
 
-def test_app_env_deprecated(app):
-    with pytest.deprecated_call():
-        assert app.env == "production"
-
-    with pytest.deprecated_call():
-        app.env = "development"
-
-    assert app.config["ENV"] == "development"
-    assert not app.debug
-
-
-def test_env_defaults_to_production_without_warning(recwarn):
+def test_no_env_config_key(recwarn):
     app = flask.Flask(__name__)
-    assert app.config["ENV"] == "production"
+    assert "ENV" not in app.config
+    assert not hasattr(app, "env")
     assert not app.debug
     assert not [w for w in recwarn if issubclass(w.category, DeprecationWarning)]
 
 
-def test_empty_flask_env_defaults_to_production(monkeypatch):
-    monkeypatch.setenv("FLASK_ENV", "")
-
-    with pytest.deprecated_call():
-        app = flask.Flask(__name__)
-
-    assert app.config["ENV"] == "production"
-    assert not app.debug
-
-
-def test_app_run_keeps_production_env_default(app, monkeypatch):
+def test_flask_env_ignored(app, monkeypatch, capsys):
     monkeypatch.setattr(werkzeug.serving, "run_simple", lambda *a, **k: None)
-    app.run()
-    assert app.config["ENV"] == "production"
-
-
-def test_flask_env_deprecated_but_honored(monkeypatch):
+    monkeypatch.delenv("FLASK_DEBUG", raising=False)
     monkeypatch.setenv("FLASK_ENV", "development")
-
-    with pytest.deprecated_call():
-        app = flask.Flask(__name__)
-
-    assert app.debug
+    assert not flask.Flask(__name__).debug
+    app.run()
+    assert not app.debug
+    assert "ENV" not in app.config
+    assert "FLASK_ENV" not in capsys.readouterr().err
 
 
 def test_flask_debug_sets_debug_without_warning(monkeypatch):

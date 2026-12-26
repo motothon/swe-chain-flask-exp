@@ -11,12 +11,11 @@ from functools import update_wrapper
 from jinja2 import FileSystemLoader
 from werkzeug.exceptions import default_exceptions
 from werkzeug.exceptions import HTTPException
+from werkzeug.utils import cached_property
 
-from . import json
 from .cli import AppGroup
 from .globals import current_app
 from .helpers import get_root_path
-from .helpers import locked_cached_property
 from .helpers import send_from_directory
 from .templating import _default_template_ctx_processor
 from .typing import AfterRequestCallable
@@ -79,17 +78,6 @@ class _UnknownHandlerCodeError(ValueError, KeyError):
     __str__ = ValueError.__str__
 
 
-def _warn_json_attr(name: str, stacklevel: int = 3) -> None:
-    import warnings
-
-    warnings.warn(
-        f"'{name}' is deprecated and will be removed in Flask 2.3."
-        " Customize 'app.json_provider_class' or 'app.json' instead.",
-        DeprecationWarning,
-        stacklevel=stacklevel,
-    )
-
-
 class Scaffold:
     """Common behavior shared between :class:`~flask.Flask` and
     :class:`~flask.blueprints.Blueprint`.
@@ -111,67 +99,6 @@ class Scaffold:
     name: str
     _static_folder: t.Optional[str] = None
     _static_url_path: t.Optional[str] = None
-
-    _json_encoder: t.Optional[t.Type[json.JSONEncoder]] = None
-    _json_decoder: t.Optional[t.Type[json.JSONDecoder]] = None
-    _default_json_encoder: t.Optional[t.Type[json.JSONEncoder]] = None
-    _default_json_decoder: t.Optional[t.Type[json.JSONDecoder]] = None
-
-    def __init_subclass__(cls, **kwargs: t.Any) -> None:
-        super().__init_subclass__(**kwargs)
-
-        # Subclasses that set the deprecated class attributes directly
-        # would shadow the properties below. Move the value to the
-        # private attribute the default JSON provider reads.
-        for name in ("json_encoder", "json_decoder"):
-            value = cls.__dict__.get(name)
-
-            if value is not None and not isinstance(value, property):
-                _warn_json_attr(name, stacklevel=3)
-                setattr(cls, f"_{name}", value)
-                delattr(cls, name)
-
-    @property
-    def json_encoder(self) -> t.Optional[t.Type[json.JSONEncoder]]:
-        """JSON encoder class used by :func:`flask.json.dumps`. If a
-        blueprint sets this, it will be used instead of the app's value.
-
-        .. deprecated:: 2.2
-             Will be removed in Flask 2.3. Customize
-             :attr:`json_provider_class` instead.
-        """
-        _warn_json_attr("json_encoder")
-
-        if self._json_encoder is None:
-            return self._default_json_encoder
-
-        return self._json_encoder
-
-    @json_encoder.setter
-    def json_encoder(self, value: t.Optional[t.Type[json.JSONEncoder]]) -> None:
-        _warn_json_attr("json_encoder")
-        self._json_encoder = value
-
-    @property
-    def json_decoder(self) -> t.Optional[t.Type[json.JSONDecoder]]:
-        """JSON decoder class used by :func:`flask.json.loads`. If a
-        blueprint sets this, it will be used instead of the app's value.
-
-        .. deprecated:: 2.2
-             Will be removed in Flask 2.3. Customize
-             :attr:`json_provider_class` instead.
-        """
-        _warn_json_attr("json_decoder")
-
-        if self._json_decoder is None:
-            return self._default_json_decoder
-
-        return self._json_decoder
-
-    @json_decoder.setter
-    def json_decoder(self, value: t.Optional[t.Type[json.JSONDecoder]]) -> None:
-        _warn_json_attr("json_decoder")
-        self._json_decoder = value
 
     def __init__(
         self,
@@ -417,7 +344,7 @@ class Scaffold:
             t.cast(str, self.static_folder), filename, max_age=max_age
         )
 
-    @locked_cached_property
+    @cached_property
     def jinja_loader(self) -> t.Optional[FileSystemLoader]:
         """The Jinja loader for this object's templates. By default this
         is a class :class:`jinja2.loaders.FileSystemLoader` to

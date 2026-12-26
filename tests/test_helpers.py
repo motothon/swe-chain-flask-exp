@@ -7,7 +7,6 @@ import pytest
 
 import flask
 from flask.helpers import get_debug_flag
-from flask.helpers import get_env
 
 
 class FakePath:
@@ -339,23 +338,13 @@ class TestHelpers:
             assert get_debug_flag() == expected_flag
         assert get_debug_flag() == expected_default_flag
 
-    @pytest.mark.parametrize(
-        "env, ref_env, debug",
-        [
-            ("", "production", False),
-            ("production", "production", False),
-            ("development", "development", True),
-            ("other", "other", False),
-        ],
-    )
-    def test_get_env(self, monkeypatch, env, ref_env, debug):
-        monkeypatch.setenv("FLASK_ENV", env)
-
-        with pytest.deprecated_call():
-            assert get_debug_flag() == debug
-
-        with pytest.deprecated_call():
-            assert get_env() == ref_env
+    def test_flask_env_is_ignored(self, monkeypatch):
+        monkeypatch.delenv("FLASK_DEBUG", raising=False)
+        monkeypatch.setenv("FLASK_ENV", "development")
+        assert not get_debug_flag()
+        assert not flask.Flask(__name__).debug
+        assert "ENV" not in flask.Flask(__name__).config
+        assert not hasattr(flask.helpers, "get_env")
 
     def test_debug_flag_without_env_does_not_warn(self, monkeypatch):
         monkeypatch.delenv("FLASK_ENV", raising=False)

@@ -13,11 +13,6 @@ from flask.testing import EnvironBuilder
 from flask.testing import FlaskCliRunner
 from flask.testing import FlaskClient
 
-try:
-    import blinker
-except ImportError:
-    blinker = None
-
 
 def test_environ_defaults_from_config(app, client):
     app.config["SERVER_NAME"] = "example.com:1234"
@@ -390,7 +385,6 @@ def test_json_request_and_response(app, client):
         assert rv.get_json() == json_data
 
 
-@pytest.mark.skipif(blinker is None, reason="blinker is not installed")
 def test_client_json_no_app_context(app, client):
     @app.route("/hello", methods=["POST"])
     def hello():
@@ -649,3 +643,19 @@ def test_session_transaction_werkzeug_23_cookie_api(app, client_class):
     assert client._cookies
     with client.session_transaction() as sess:
         assert sess["value"] == "42"
+
+
+def test_response_cookie_sent_on_next_request(app, client):
+    @app.route("/set")
+    def set_cookie():
+        rv = flask.Response("set")
+        rv.set_cookie("flavor", "chocolate")
+        flask.session["user"] = "flask"
+        return rv
+
+    @app.route("/get")
+    def get_cookie():
+        return f"{flask.request.cookies.get('flavor')}|{flask.session.get('user')}"
+
+    client.get("/set")
+    assert client.get("/get").data == b"chocolate|flask"

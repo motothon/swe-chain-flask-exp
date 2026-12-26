@@ -40,7 +40,6 @@ ResponseReturnValue = t.Union[
 AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints are named
 # Takes Any so hooks may annotate a custom response class.
 AfterRequestCallable = t.Callable[[t.Any], "Response"]
-BeforeFirstRequestCallable = t.Callable[[], None]
 BeforeRequestCallable = t.Callable[[], t.Optional[ResponseReturnValue]]
 # This should take Exception, but that either breaks typing the argument
 # with a specific exception, or decorating multiple times with different
@@ -59,9 +58,6 @@ URLValuePreprocessorCallable = t.Callable[[t.Optional[str], t.Optional[dict]], N
 # keep the decorated function's own type while checking it against the
 # callback shape the decorator expects.
 T_after_request = t.TypeVar("T_after_request", bound=AfterRequestCallable)
-T_before_first_request = t.TypeVar(
-    "T_before_first_request", bound=BeforeFirstRequestCallable
-)
 T_before_request = t.TypeVar("T_before_request", bound=BeforeRequestCallable)
 # The bound takes any argument, so a handler can annotate the specific
 # exception class it handles and keep that type when decorated.

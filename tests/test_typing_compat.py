@@ -88,11 +88,9 @@ def test_g_type_allows_arbitrary_attributes():
         (Scaffold, "context_processor"),
         (Scaffold, "url_value_preprocessor"),
         (Scaffold, "url_defaults"),
-        (flask.Flask, "before_first_request"),
         (flask.Flask, "teardown_appcontext"),
         (flask.Flask, "shell_context_processor"),
         (flask.Blueprint, "before_app_request"),
-        (flask.Blueprint, "before_app_first_request"),
         (flask.Blueprint, "after_app_request"),
         (flask.Blueprint, "teardown_app_request"),
         (flask.Blueprint, "app_context_processor"),
@@ -195,8 +193,6 @@ def test_request_hook_typing_allows_short_circuit():
 @pytest.mark.parametrize(
     "owner, name",
     [
-        (flask.Flask, "before_first_request"),
-        (flask.Blueprint, "before_app_first_request"),
         (Scaffold, "teardown_request"),
         (flask.Flask, "teardown_appcontext"),
         (flask.Blueprint, "teardown_app_request"),
@@ -426,10 +422,3 @@ def test_response_value_allows_typed_dict_list_and_iterators(app, client):
             return User(name="flask")
 
         assert client.get("/").json == {"name": "flask"}
-
-
-def test_werkzeug_requirement_floor():
-    setup_py = os.path.join(os.path.dirname(__file__), os.pardir, "setup.py")
-
-    with open(setup_py, encoding="utf-8") as f:
-        assert '"Werkzeug>=2.2.2"' in f.read()

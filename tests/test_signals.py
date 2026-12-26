@@ -1,15 +1,6 @@
 import pytest
 
-try:
-    import blinker
-except ImportError:
-    blinker = None
-
 import flask
-
-pytestmark = pytest.mark.skipif(
-    blinker is None, reason="Signals require the blinker library."
-)
 
 
 def test_template_rendered(app, client):
@@ -191,3 +182,97 @@ def test_appcontext_tearing_down_signal():
         assert isinstance(recorded[0][1]["exc"], ZeroDivisionError)
     finally:
         flask.appcontext_tearing_down.disconnect(record_teardown, app)
+
+
+def test_signals_available_deprecated():
+    with pytest.deprecated_call(match="Signals are always available"):
+        assert flask.signals_available is True
+
+    with pytest.deprecated_call(match="will be removed in Flask 2.4"):
+        assert flask.signals.signals_available is True
+
+
+def _signal_app():
+    app = flask.Flask(__name__)
+    app.secret_key = "secret"
+
+    @app.route("/")
+    def index():
+        flask.flash("hello", "info")
+        return flask.render_template("simple_template.html", whiskey=42)
+
+    @app.route("/error")
+    def error():
+        raise ZeroDivisionError
+
+    return app
+
+
+@pytest.mark.parametrize(
+    ("signal_name", "path", "expect_keys"),
+    [
+        ("request_started", "/", set()),
+        ("request_finished", "/", {"response"}),
+        ("request_tearing_down", "/", {"exc"}),
+        ("appcontext_pushed", "/", set()),
+        ("appcontext_popped", "/", set()),
+        ("appcontext_tearing_down", "/", {"exc"}),
+        ("before_render_template", "/", {"template", "context"}),
+        ("template_rendered", "/", {"template", "context"}),
+        ("message_flashed", "/", {"message", "category"}),
+        ("got_request_exception", "/error", {"exception"}),
+    ],
+)
+def test_async_and_sync_receivers(signal_name, path, expect_keys):
+    """An async receiver runs for each built-in signal and gets the same
+    sender and payload as a sync receiver on the same signal.
+    """
+    pytest.importorskip("asgiref")
+    import asyncio
+
+    signal = getattr(flask, signal_name)
+    app = _signal_app()
+    sync_calls = []
+    async_calls = []
+
+    def sync_receiver(sender, **kwargs):
+        sync_calls.append((sender, kwargs))
+
+    async def async_receiver(sender, **kwargs):
+        await asyncio.sleep(0)
+        async_calls.append((sender, kwargs))
+
+    with signal.connected_to(sync_receiver, app), signal.connected_to(
+        async_receiver, app
+    ):
+        rv = app.test_client().get(path)
+
+    assert rv.status_code == (500 if path == "/error" else 200)
+    assert len(async_calls) == 1
+    assert async_calls == sync_calls
+    sender, kwargs = async_calls[0]
+    assert sender is app
+    assert set(kwargs) == expect_keys
+
+    if signal_name == "message_flashed":
+        assert kwargs == {"message": "hello", "category": "info"}
+    elif signal_name == "template_rendered":
+        assert kwargs["template"].name == "simple_template.html"
+        assert kwargs["context"]["whiskey"] == 42
+    elif signal_name == "got_request_exception":
+        assert isinstance(kwargs["exception"], ZeroDivisionError)
+    elif signal_name == "request_finished":
+        assert kwargs["response"].status_code == 200
+
+
+def test_async_receiver_return_value():
+    pytest.importorskip("asgiref")
+    app = _signal_app()
+
+    async def receiver(sender, **kwargs):
+        return "done"
+
+    with flask.request_started.connected_to(receiver, app), app.test_request_context():
+        rv = flask.request_started.send(app, _async_wrapper=app.ensure_sync)
+
+    assert [value for _, value in rv] == ["done"]

@@ -581,6 +581,75 @@ class TestRoutes:
         assert result.exit_code == 0
         assert "No routes were registered." in result.output
 
+    def test_no_domain_output_unchanged(self, invoke):
+        result = invoke(["routes"])
+        assert result.output.splitlines() == [
+            "Endpoint      Methods    Rule",
+            "------------  ---------  -------------------------",
+            "aaa_post      POST       /zzz_post",
+            "static        GET        /static/<path:filename>",
+            "yyy_get_post  GET, POST  /get_post/<int:x>/<int:y>",
+        ]
+        assert "Subdomain" not in result.output
+        assert "Host" not in result.output
+
+    def test_subdomain(self, runner):
+        app = Flask(__name__, static_folder=None)
+        app.add_url_rule("/a", subdomain="a", endpoint="a")
+        app.add_url_rule("/b", subdomain="b", endpoint="b")
+        cli = FlaskGroup(create_app=lambda: app)
+        result = runner.invoke(cli, ["routes"])
+        assert result.exit_code == 0
+        lines = result.output.splitlines()
+        assert lines[0].split() == ["Endpoint", "Methods", "Subdomain", "Rule"]
+        assert lines[2].split() == ["a", "GET", "a", "/a"]
+        assert lines[3].split() == ["b", "GET", "b", "/b"]
+
+    def test_host(self, runner):
+        app = Flask(__name__, static_folder=None, host_matching=True)
+        app.add_url_rule("/a", host="a.test", endpoint="a")
+        app.add_url_rule("/b", host="b.test", endpoint="b")
+        cli = FlaskGroup(create_app=lambda: app)
+        result = runner.invoke(cli, ["routes"])
+        assert result.exit_code == 0
+        lines = result.output.splitlines()
+        assert lines[0].split() == ["Endpoint", "Methods", "Host", "Rule"]
+        assert lines[2].split() == ["a", "GET", "a.test", "/a"]
+        assert lines[3].split() == ["b", "GET", "b.test", "/b"]
+
+    def test_mixed_and_sort_domain(self, runner):
+        app = Flask(__name__, static_folder=None)
+        app.add_url_rule("/z", subdomain="zz", endpoint="a_zz")
+        app.add_url_rule("/plain", endpoint="b_plain")
+        app.add_url_rule("/y", subdomain="aa", endpoint="c_aa")
+        cli = FlaskGroup(create_app=lambda: app)
+
+        lines = runner.invoke(cli, ["routes"]).output.splitlines()
+        assert lines[0].split() == ["Endpoint", "Methods", "Subdomain", "Rule"]
+        # A rule without a subdomain has an empty cell, the rule column
+        # stays aligned with the header.
+        rule_col = lines[0].index("Rule")
+        plain = lines[3]
+        assert plain.split() == ["b_plain", "GET", "/plain"]
+        assert plain.index("/plain") == rule_col
+
+        result = runner.invoke(cli, ["routes", "--sort", "domain"])
+        assert result.exit_code == 0
+        assert [line.split()[0] for line in result.output.splitlines()[2:]] == [
+            "b_plain",
+            "c_aa",
+            "a_zz",
+        ]
+
+    def test_sort_domain_without_domains(self, invoke):
+        result = invoke(["routes", "-s", "domain"])
+        assert result.exit_code == 0
+        assert "Subdomain" not in result.output
+        self.expect_order(
+            ["aaa_post", "yyy_get_post", "static"],
+            invoke(["routes", "-s", "domain"]).output,
+        )
+
 
 need_dotenv = pytest.mark.skipif(dotenv is None, reason="dotenv is not installed")
 
@@ -824,40 +893,6 @@ def test_plugin_command_discovered(monkeypatch, tmp_path):
     result = runner.invoke(cli, ["plugin-cmd"])
     assert result.exit_code == 0, result.output
     assert "plugin ran" in result.output
-
-
-
-@pytest.mark.parametrize(
-    ("python_version", "required"),
-    [("3.7", True), ("3.8", True), ("3.9", True), ("3.10", False), ("3.11", False)],
-)
-def test_importlib_metadata_required_before_python_3_10(python_version, required):
-    """Python < 3.10 installs an ``importlib_metadata`` that supports
-    ``entry_points(group=...)`` (added in 3.6.0), which plugin command
-    discovery relies on. Newer Python uses the standard library only.
-    """
-    import ast
-
-    requirements = pytest.importorskip("packaging.requirements")
-    setup_py = os.path.join(os.path.dirname(__file__), os.pardir, "setup.py")
-
-    with open(setup_py) as f:
-        tree = ast.parse(f.read())
-
-    install_requires = next(
-        ast.literal_eval(kw.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        for kw in node.keywords
-        if kw.arg == "install_requires"
-    )
-    reqs = [requirements.Requirement(r) for r in install_requires]
-    req = next(r for r in reqs if r.name == "importlib-metadata")
-    env = {"python_version": python_version, "python_full_version": python_version}
-
-    assert req.marker.evaluate(env) is required
-    assert "3.6.0" in req.specifier
-    assert "3.5.0" not in req.specifier
 
 
 def _run_python(code):

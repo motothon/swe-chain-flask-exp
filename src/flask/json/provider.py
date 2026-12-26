@@ -8,8 +8,6 @@ from datetime import date
 
 from werkzeug.http import http_date
 
-from ..globals import request
-
 if t.TYPE_CHECKING:  # pragma: no cover
     from ..app import Flask
     from ..wrappers import Response
@@ -124,28 +122,6 @@ def _default(o: t.Any) -> t.Any:
     raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
 
 
-def _warn_config(key: str, attr: str) -> None:
-    import warnings
-
-    warnings.warn(
-        f"The '{key}' config key is deprecated and will be removed in"
-        f" Flask 2.3. Set 'app.json.{attr}' instead.",
-        DeprecationWarning,
-        stacklevel=4,
-    )
-
-
-def _warn_coder(name: str) -> None:
-    import warnings
-
-    warnings.warn(
-        f"Setting '{name}' on the app or a blueprint is deprecated and"
-        " will be removed in Flask 2.3. Customize 'app.json' instead.",
-        DeprecationWarning,
-        stacklevel=4,
-    )
-
-
 class DefaultJSONProvider(JSONProvider):
     """Provide JSON operations using Python's built-in :mod:`json`
     library. Serializes the following additional data types:
@@ -190,37 +166,6 @@ class DefaultJSONProvider(JSONProvider):
     mimetype = "application/json"
     """The mimetype set in :meth:`response`."""
 
-    def _coder_class(self, name: str) -> t.Optional[type]:
-        # Deprecated json_encoder / json_decoder set on the app, or on
-        # the blueprint handling the current request.
-        cls = getattr(self._app, f"_{name}", None)
-        bp = self._app.blueprints.get(request.blueprint) if request else None  # type: ignore
-
-        if bp is not None and getattr(bp, f"_{name}", None) is not None:
-            cls = getattr(bp, f"_{name}")
-
-        if cls is None:
-            return None
-
-        _warn_coder(name)
-        from . import JSONDecoder
-
-        # Only pass a class that has custom behavior. This is faster on
-        # PyPy.
-        if cls in {json.JSONEncoder, json.JSONDecoder, JSONDecoder}:
-            return None
-
-        return cls
-
-    def _config_or_attr(self, key: str, attr: str) -> t.Any:
-        value = self._app.config.get(key)
-
-        if value is not None:
-            _warn_config(key, attr)
-            return value
-
-        return getattr(self, attr)
-
     def dumps(self, obj: t.Any, **kwargs: t.Any) -> str:
         """Serialize data as JSON to a string.
 
@@ -231,21 +176,9 @@ class DefaultJSONProvider(JSONProvider):
         :param obj: The data to serialize.
         :param kwargs: Passed to :func:`json.dumps`.
         """
-        cls = self._coder_class("json_encoder")
-
-        if cls is not None:
-            kwargs.setdefault("cls", cls)
-
-            # A custom encoder's own ``default`` method takes priority.
-            if "default" not in cls.__dict__:
-                kwargs.setdefault("default", self.default)
-        else:
-            kwargs.setdefault("default", self.default)
-
-        kwargs.setdefault(
-            "ensure_ascii", self._config_or_attr("JSON_AS_ASCII", "ensure_ascii")
-        )
-        kwargs.setdefault("sort_keys", self._config_or_attr("JSON_SORT_KEYS", "sort_keys"))
+        kwargs.setdefault("default", self.default)
+        kwargs.setdefault("ensure_ascii", self.ensure_ascii)
+        kwargs.setdefault("sort_keys", self.sort_keys)
         return json.dumps(obj, **kwargs)
 
     def loads(self, s: t.Union[str, bytes], **kwargs: t.Any) -> t.Any:
@@ -254,11 +187,6 @@ class DefaultJSONProvider(JSONProvider):
         :param s: Text or UTF-8 bytes.
         :param kwargs: Passed to :func:`json.loads`.
         """
-        cls = self._coder_class("json_decoder")
-
-        if cls is not None:
-            kwargs.setdefault("cls", cls)
-
         return json.loads(s, **kwargs)
 
     def response(self, *args: t.Any, **kwargs: t.Any) -> "Response":
@@ -279,20 +207,12 @@ class DefaultJSONProvider(JSONProvider):
         """
         obj = self._prepare_response_obj(args, kwargs)
         dump_args: t.Dict[str, t.Any] = {}
-        pretty = self._app.config.get("JSONIFY_PRETTYPRINT_REGULAR")
 
-        if pretty is not None:
-            _warn_config("JSONIFY_PRETTYPRINT_REGULAR", "compact")
-            compact: t.Optional[bool] = not pretty
-        else:
-            compact = self.compact
-
-        if (compact is None and self._app.debug) or compact is False:
+        if (self.compact is None and self._app.debug) or self.compact is False:
             dump_args.setdefault("indent", 2)
         else:
             dump_args.setdefault("separators", (",", ":"))
 
-        mimetype = self._config_or_attr("JSONIFY_MIMETYPE", "mimetype")
         return self._app.response_class(
-            f"{self.dumps(obj, **dump_args)}\n", mimetype=mimetype
+            f"{self.dumps(obj, **dump_args)}\n", mimetype=self.mimetype
         )

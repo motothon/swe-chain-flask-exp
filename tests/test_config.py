@@ -38,6 +38,39 @@ def test_config_from_file():
     common_object_test(app)
 
 
+def test_config_from_file_toml(tmp_path):
+    tomli = pytest.importorskip("tomli")
+    path = tmp_path / "config.toml"
+    path.write_text('TEST_KEY = "foo"\nSECRET_KEY = "config"\n', encoding="utf-8")
+    app = flask.Flask(__name__)
+    assert app.config.from_file(str(path), tomli.load, text=False)
+    common_object_test(app)
+
+
+def test_config_from_file_text_loader_gets_str(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"TEST_KEY": "foo", "SECRET_KEY": "config"}')
+    received = []
+
+    def load(f):
+        data = f.read()
+        received.append(data)
+        return json.loads(data)
+
+    app = flask.Flask(__name__)
+    assert app.config.from_file(str(path), load)
+    assert isinstance(received[0], str)
+    common_object_test(app)
+
+
+def test_config_from_file_binary_missing_silent():
+    app = flask.Flask(__name__)
+    assert not app.config.from_file("missing.toml", load=json.load, silent=True, text=False)
+
+    with pytest.raises(IOError, match="Unable to load configuration file"):
+        app.config.from_file("missing.toml", load=json.load, text=False)
+
+
 def test_config_from_json_removed():
     app = flask.Flask(__name__)
     assert not hasattr(app.config, "from_json")
@@ -231,51 +264,15 @@ def test_send_file_max_age():
     app = flask.Flask(__name__)
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600
 
-    with pytest.deprecated_call():
-        assert app.send_file_max_age_default.seconds == 3600
+    with app.test_request_context():
+        assert app.get_send_file_max_age(None) == 3600
 
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = timedelta(hours=2)
-
-    with pytest.deprecated_call():
-        assert app.send_file_max_age_default.seconds == 7200
 
     with app.test_request_context():
         assert app.get_send_file_max_age(None) == 7200
         app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 60
         assert app.get_send_file_max_age(None) == 60
-
-
-@pytest.mark.parametrize(
-    ("attr", "key", "value"),
-    [
-        ("session_cookie_name", "SESSION_COOKIE_NAME", "custom"),
-        ("use_x_sendfile", "USE_X_SENDFILE", True),
-        ("templates_auto_reload", "TEMPLATES_AUTO_RELOAD", True),
-    ],
-)
-def test_config_proxy_attributes_deprecated(attr, key, value):
-    app = flask.Flask(__name__)
-
-    with pytest.deprecated_call():
-        setattr(app, attr, value)
-
-    assert app.config[key] == value
-
-    with pytest.deprecated_call():
-        assert getattr(app, attr) == value
-
-
-def test_propagate_exceptions_deprecated():
-    app = flask.Flask(__name__)
-    app.testing = True
-
-    with pytest.deprecated_call():
-        assert app.propagate_exceptions
-
-    app.config["PROPAGATE_EXCEPTIONS"] = False
-
-    with pytest.deprecated_call():
-        assert not app.propagate_exceptions
 
 
 def test_get_namespace():
