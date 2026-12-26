@@ -38,6 +38,45 @@ def test_config_from_file():
     common_object_test(app)
 
 
+def test_config_from_file_binary(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"TEST_KEY": "foo", "SECRET_KEY": "config"}')
+    seen = []
+
+    def load(f):
+        data = f.read()
+        seen.append(type(data))
+        return json.loads(data)
+
+    app = flask.Flask(__name__)
+    assert app.config.from_file(str(path), load, text=False) is True
+    assert seen == [bytes]
+    common_object_test(app)
+
+    # text mode stays the default
+    app.config.from_file(str(path), load)
+    assert seen == [bytes, str]
+
+
+def test_config_from_file_binary_missing(tmp_path):
+    app = flask.Flask(__name__)
+    missing = str(tmp_path / "missing.toml")
+    assert app.config.from_file(missing, json.load, silent=True, text=False) is False
+
+    with pytest.raises(OSError, match="Unable to load configuration file"):
+        app.config.from_file(missing, json.load, text=False)
+
+
+def test_config_from_file_toml():
+    tomllib = pytest.importorskip("tomllib", reason="tomllib added in 3.11")
+    app = flask.Flask(__name__)
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    app.config.from_file(
+        os.path.join(current_dir, "static", "config.toml"), tomllib.load, text=False
+    )
+    common_object_test(app)
+
+
 def test_config_from_json_removed():
     app = flask.Flask(__name__)
     assert not hasattr(app.config, "from_json")
@@ -229,10 +268,6 @@ def test_send_file_max_age():
         assert app.get_send_file_max_age(None) == 3600
         app.config["SEND_FILE_MAX_AGE_DEFAULT"] = timedelta(hours=2)
         assert app.get_send_file_max_age(None) == 7200
-
-    # The attribute is a deprecated alias for the config key.
-    with pytest.deprecated_call(match="send_file_max_age_default"):
-        assert app.send_file_max_age_default.seconds == 7200
 
 
 def test_get_namespace():

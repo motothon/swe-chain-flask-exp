@@ -35,7 +35,7 @@ def test_before_request_may_return_response():
     assert _return_type(ft.BeforeRequestCallable) == t.Optional[
         ft.ResponseReturnValue
     ]
-    assert _return_type(ft.BeforeFirstRequestCallable) is type(None)
+    assert not hasattr(ft, "BeforeFirstRequestCallable")
 
 
 def test_template_callables_accept_any_arguments():

@@ -3,13 +3,11 @@ import typing as t
 from collections import defaultdict
 from functools import update_wrapper
 
-from .json.provider import _warn_deprecated_json_attr
 from .scaffold import _endpoint_from_view_func
 from .scaffold import _sentinel
 from .scaffold import Scaffold
 from .scaffold import setupmethod
 from .typing import T_after_request
-from .typing import T_before_first_request
 from .typing import T_before_request
 from .typing import T_error_handler
 from .typing import T_teardown
@@ -25,8 +23,6 @@ from .typing import TemplateTestCallable
 
 if t.TYPE_CHECKING:  # pragma: no cover
     from .app import Flask
-    from .json import JSONDecoder
-    from .json import JSONEncoder
 
 DeferredSetupFunction = t.Callable[["BlueprintSetupState"], t.Callable]
 
@@ -170,45 +166,6 @@ class Blueprint(Scaffold):
 
     _got_registered_once = False
 
-    # Storage for the deprecated ``json_encoder`` / ``json_decoder``
-    # properties. ``None`` means use the app's value.
-    _json_encoder: t.Optional[t.Type["JSONEncoder"]] = None
-    _json_decoder: t.Optional[t.Type["JSONDecoder"]] = None
-
-    @property
-    def json_encoder(self) -> t.Optional[t.Type["JSONEncoder"]]:
-        """Blueprint local JSON encoder class to use. Set to ``None`` to
-        use the app's :attr:`~flask.Flask.json_encoder`.
-
-        .. deprecated:: 2.2
-            Will be removed in Flask 2.3. Customize
-            :attr:`app.json <flask.Flask.json>` instead.
-        """
-        _warn_deprecated_json_attr("encoder")
-        return self._json_encoder
-
-    @json_encoder.setter
-    def json_encoder(self, value: t.Optional[t.Type["JSONEncoder"]]) -> None:
-        _warn_deprecated_json_attr("encoder")
-        self._json_encoder = value
-
-    @property
-    def json_decoder(self) -> t.Optional[t.Type["JSONDecoder"]]:
-        """Blueprint local JSON decoder class to use. Set to ``None`` to
-        use the app's :attr:`~flask.Flask.json_decoder`.
-
-        .. deprecated:: 2.2
-            Will be removed in Flask 2.3. Customize
-            :attr:`app.json <flask.Flask.json>` instead.
-        """
-        _warn_deprecated_json_attr("decoder")
-        return self._json_decoder
-
-    @json_decoder.setter
-    def json_decoder(self, value: t.Optional[t.Type["JSONDecoder"]]) -> None:
-        _warn_deprecated_json_attr("decoder")
-        self._json_decoder = value
-
     def __init__(
         self,
         name: str,
@@ -230,6 +187,9 @@ class Blueprint(Scaffold):
             root_path=root_path,
         )
 
+        if not name:
+            raise ValueError("'name' may not be empty.")
+
         if "." in name:
             raise ValueError("'name' may not contain a dot '.' character.")
 
@@ -247,19 +207,12 @@ class Blueprint(Scaffold):
 
     def _check_setup_finished(self, f_name: str) -> None:
         if self._got_registered_once:
-            import warnings
-
-            warnings.warn(
-                f"The setup method '{f_name}' can no longer be called on"
-                f" the blueprint '{self.name}'. It has already been"
-                " registered at least once, any changes will not be"
-                " applied consistently.\n"
-                "Make sure all imports, decorators, functions, etc."
-                " needed to set up the blueprint are done before"
-                " registering it.\n"
-                "This warning will become an exception in Flask 2.3.",
-                UserWarning,
-                stacklevel=3,
+            raise AssertionError(
+                f"The setup method '{f_name}' can no longer be called on the blueprint"
+                f" '{self.name}'. It has already been registered at least once, any"
+                " changes will not be applied consistently.\n"
+                "Make sure all imports, decorators, functions, etc. needed to set up"
+                " the blueprint are done before registering it."
             )
 
     @setupmethod
@@ -333,6 +286,9 @@ class Blueprint(Scaffold):
             name the blueprint is registered with. This allows the same
             blueprint to be registered multiple times with unique names
             for ``url_for``.
+
+        .. versionchanged:: 2.3
+            Nested blueprints now correctly apply subdomains.
 
         .. versionchanged:: 2.1
             Registering the same blueprint with the same name multiple
@@ -426,6 +382,17 @@ class Blueprint(Scaffold):
         for blueprint, bp_options in self._blueprints:
             bp_options = bp_options.copy()
             bp_url_prefix = bp_options.get("url_prefix")
+            bp_subdomain = bp_options.get("subdomain")
+
+            if bp_subdomain is None:
+                bp_subdomain = blueprint.subdomain
+
+            if state.subdomain is not None and bp_subdomain is not None:
+                bp_options["subdomain"] = bp_subdomain + "." + state.subdomain
+            elif bp_subdomain is not None:
+                bp_options["subdomain"] = bp_subdomain
+            elif state.subdomain is not None:
+                bp_options["subdomain"] = state.subdomain
 
             if bp_url_prefix is None:
                 bp_url_prefix = blueprint.url_prefix
@@ -588,29 +555,6 @@ class Blueprint(Scaffold):
         self.record_once(
             lambda s: s.app.before_request_funcs.setdefault(None, []).append(f)
         )
-        return f
-
-    @setupmethod
-    def before_app_first_request(
-        self, f: T_before_first_request
-    ) -> T_before_first_request:
-        """Like :meth:`Flask.before_first_request`.  Such a function is
-        executed before the first request to the application.
-
-        .. deprecated:: 2.2
-            Will be removed in Flask 2.3. Use :meth:`record_once` instead
-            to run setup code when registering the blueprint.
-        """
-        import warnings
-
-        warnings.warn(
-            "The 'before_app_first_request' decorator is deprecated and"
-            " will be removed in Flask 2.3. Use 'record_once' instead to"
-            " run setup code when registering the blueprint.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.record_once(lambda s: s.app.before_first_request_funcs.append(f))
         return f
 
     @setupmethod

@@ -535,6 +535,43 @@ class TestRoutes:
         assert result.exit_code == 0
         assert "No routes were registered." in result.output
 
+    def test_no_domain_column_without_domains(self, invoke):
+        output = invoke(["routes"]).output
+        assert output.splitlines()[0].split() == ["Endpoint", "Methods", "Rule"]
+        assert "Subdomain" not in output
+        assert "Host" not in output
+
+    def test_subdomain(self, runner):
+        app = Flask(__name__, static_folder=None)
+        app.add_url_rule("/a", subdomain="a", endpoint="a")
+        app.add_url_rule("/b", subdomain="b", endpoint="b")
+        app.add_url_rule("/c", endpoint="c")
+        cli = FlaskGroup(create_app=lambda: app)
+        result = runner.invoke(cli, ["routes"])
+        assert result.exit_code == 0
+        lines = result.output.splitlines()
+        assert lines[0].split() == ["Endpoint", "Methods", "Subdomain", "Rule"]
+        assert lines[2].split() == ["a", "GET", "a", "/a"]
+        assert lines[4].split() == ["c", "GET", "/c"]
+
+        result = runner.invoke(cli, ["routes", "--sort", "domain"])
+        assert result.exit_code == 0
+        self.expect_order(["c", "a", "b"], result.output)
+
+    def test_host(self, runner):
+        app = Flask(__name__, static_folder=None, host_matching=True)
+        app.add_url_rule("/a", host="b.example", endpoint="a")
+        app.add_url_rule("/b", host="a.example", endpoint="b")
+        cli = FlaskGroup(create_app=lambda: app)
+        result = runner.invoke(cli, ["routes"])
+        assert result.exit_code == 0
+        lines = result.output.splitlines()
+        assert lines[0].split() == ["Endpoint", "Methods", "Host", "Rule"]
+        assert lines[2].split() == ["a", "GET", "b.example", "/a"]
+
+        result = runner.invoke(cli, ["routes", "-s", "domain"])
+        self.expect_order(["b", "a"], result.output)
+
 
 try:
     import dotenv
@@ -1046,19 +1083,30 @@ def test_plugin_commands_loaded_once(fake_plugin):
     assert "fake-plugin" in [ep.name for ep in flask.cli._iter_entry_points("flask.commands")]
 
 
-def test_setup_requires_click_8():
-    import re
-
+def _read_pyproject():
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
-    with open(os.path.join(root, "setup.py")) as f:
-        setup_py = f.read()
+    with open(os.path.join(root, "pyproject.toml"), encoding="utf-8") as f:
+        return f.read()
 
-    assert re.search(r"\"click>=8\.0\"", setup_py)
-    assert "importlib-metadata" in setup_py
 
-    with open(os.path.join(root, "setup.cfg")) as f:
-        assert "python_requires = >= 3.7" in f.read()
+def test_pyproject_dependency_floor():
+    pyproject = _read_pyproject()
+    assert '"Werkzeug>=2.3.0"' in pyproject
+    assert '"Jinja2>=3.1.2"' in pyproject
+    assert '"itsdangerous>=2.1.2"' in pyproject
+    assert '"click>=8.1.3"' in pyproject
+    assert '"blinker>=1.6.2"' in pyproject
+    assert 'requires-python = ">=3.8"' in pyproject
+
+
+def test_no_legacy_setup_files():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    for path in ("", "examples/tutorial", "examples/javascript"):
+        assert not os.path.exists(os.path.join(root, path, "setup.py"))
+        assert not os.path.exists(os.path.join(root, path, "setup.cfg"))
+        assert os.path.exists(os.path.join(root, path, "pyproject.toml"))
 
 
 def test_main_does_not_warn_about_click(monkeypatch):
@@ -1071,14 +1119,9 @@ def test_main_does_not_warn_about_click(monkeypatch):
         flask.cli.main()
 
 
-
-def test_setup_requires_importlib_metadata_only_before_310():
-    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-
-    with open(os.path.join(root, "setup.py")) as f:
-        setup_py = f.read()
-
-    assert "\"importlib-metadata>=3.6.0; python_version < '3.10'\"" in setup_py
+def test_requires_importlib_metadata_only_before_310():
+    pyproject = _read_pyproject()
+    assert "\"importlib-metadata>=3.6.0; python_version < '3.10'\"" in pyproject
 
 
 @pytest.mark.skipif(sys.version_info >= (3, 10), reason="backport not used")

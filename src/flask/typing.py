@@ -45,8 +45,6 @@ GenericException = t.TypeVar("GenericException", bound=Exception, contravariant=
 ResponseClass = t.TypeVar("ResponseClass", bound="Response")
 
 AfterRequestCallable = t.Callable[[ResponseClass], ResponseClass]
-# The return value of before_first_request functions is ignored.
-BeforeFirstRequestCallable = t.Callable[[], None]
 # A before_request function may return a value to stop request handling.
 BeforeRequestCallable = t.Callable[[], t.Optional[ResponseReturnValue]]
 # The return value of teardown functions is ignored.
@@ -70,9 +68,6 @@ ShellContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]
 # TypeVars used by decorators so the decorated function keeps its
 # original type for downstream type inference.
 T_after_request = t.TypeVar("T_after_request", bound=AfterRequestCallable[t.Any])
-T_before_first_request = t.TypeVar(
-    "T_before_first_request", bound=BeforeFirstRequestCallable
-)
 T_before_request = t.TypeVar("T_before_request", bound=BeforeRequestCallable)
 T_error_handler = t.TypeVar("T_error_handler", bound=ErrorHandlerCallable)
 T_shell_context_processor = t.TypeVar(

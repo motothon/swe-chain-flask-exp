@@ -269,12 +269,6 @@ the filter to render data inside ``<script>`` tags.
 
 .. autofunction:: load
 
-.. autoclass:: JSONEncoder
-   :members:
-
-.. autoclass:: JSONDecoder
-   :members:
-
 .. automodule:: flask.json.tag
 
 
@@ -368,10 +362,12 @@ Signals
 
 .. versionadded:: 0.6
 
+Signals are provided by the `Blinker`_ library. See :doc:`signals` for an introduction.
+
 .. data:: signals.signals_available
 
-   ``True`` if the signaling system is available.  This is the case
-   when `blinker`_ is installed.
+   .. deprecated:: 2.3
+      Will be removed in Flask 2.4. Signals are always available.
 
 The following signals exist in Flask:
 
@@ -560,17 +556,12 @@ The following signals exist in Flask:
 
 .. class:: signals.Namespace
 
-   An alias for :class:`blinker.base.Namespace` if blinker is available,
-   otherwise a dummy class that creates fake signals.  This class is
-   available for Flask extensions that want to provide the same fallback
-   system as Flask itself.
+   A :class:`blinker.base.Namespace` whose signals accept an
+   ``_async_wrapper`` argument to ``send``, used to call ``async def``
+   receivers.
 
-   .. method:: signal(name, doc=None)
-
-      Creates a new signal for this namespace if blinker is available,
-      otherwise returns a fake signal that has a send method that will
-      do nothing but will fail with a :exc:`RuntimeError` for all other
-      operations, including connecting.
+   .. versionchanged:: 2.3
+      Blinker is required, there is no longer a fake fallback.
 
 
 .. _blinker: https://pypi.org/project/blinker/

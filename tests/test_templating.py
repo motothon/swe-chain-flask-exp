@@ -2,6 +2,7 @@ import logging
 from pathlib import Path
 
 import pytest
+from markupsafe import Markup
 import werkzeug.serving
 from jinja2 import DictLoader
 from jinja2 import TemplateNotFound
@@ -66,7 +67,7 @@ def test_escaping(app, client):
     @app.route("/")
     def index():
         return flask.render_template(
-            "escaping_template.html", text=text, html=flask.Markup(text)
+            "escaping_template.html", text=text, html=Markup(text)
         )
 
     lines = client.get("/").data.splitlines()
@@ -86,7 +87,7 @@ def test_no_escaping(app, client):
     @app.route("/")
     def index():
         return flask.render_template(
-            "non_escaping_template.txt", text=text, html=flask.Markup(text)
+            "non_escaping_template.txt", text=text, html=Markup(text)
         )
 
     lines = client.get("/").data.splitlines()
@@ -432,9 +433,6 @@ def test_templates_auto_reload_debug_run(app, monkeypatch):
 
     app.run(debug=True)
     assert app.jinja_env.auto_reload
-
-    with pytest.deprecated_call(match="templates_auto_reload"):
-        assert app.templates_auto_reload
 
 
 def test_template_loader_debugging(test_apps, monkeypatch):

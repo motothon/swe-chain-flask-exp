@@ -6,7 +6,6 @@ from werkzeug.exceptions import NotFound
 
 import flask
 from flask.helpers import get_debug_flag
-from flask.helpers import get_env
 
 
 class FakePath:
@@ -318,26 +317,6 @@ class TestHelpers:
             assert get_debug_flag() == expected_flag
         assert get_debug_flag() == expected_default_flag
 
-    @pytest.mark.parametrize(
-        "env, ref_env, debug",
-        [
-            ("", "production", False),
-            ("production", "production", False),
-            ("development", "development", True),
-            ("other", "other", False),
-        ],
-    )
-    def test_get_env(self, monkeypatch, capsys, env, ref_env, debug):
-        monkeypatch.delenv("FLASK_DEBUG", raising=False)
-        monkeypatch.setenv("FLASK_ENV", env)
-        # FLASK_ENV is only used, with a deprecation message, if
-        # FLASK_DEBUG is not set.
-        assert get_debug_flag() == debug
-        assert "'FLASK_ENV' is deprecated" in capsys.readouterr().err
-
-        with pytest.deprecated_call(match="'FLASK_ENV' and 'get_env'"):
-            assert get_env() == ref_env
-
     def test_debug_flag_without_env(self, monkeypatch, capsys):
         monkeypatch.delenv("FLASK_DEBUG", raising=False)
         monkeypatch.delenv("FLASK_ENV", raising=False)
@@ -432,3 +411,73 @@ def test_removed_deprecated_helpers():
     assert not hasattr(flask, "safe_join")
     assert not hasattr(flask.helpers, "safe_join")
     assert not hasattr(flask.helpers, "total_seconds")
+
+
+def test_markupsafe_exports_deprecated():
+    import markupsafe
+
+    with pytest.deprecated_call(match="'flask.escape' is deprecated"):
+        assert flask.escape is markupsafe.escape
+
+    with pytest.deprecated_call(match="'flask.Markup' is deprecated"):
+        assert flask.Markup is markupsafe.Markup
+
+    with pytest.deprecated_call(match="'flask.Markup' is deprecated"):
+        from flask import Markup  # noqa: F401
+
+
+@pytest.mark.parametrize("name", ["_app_ctx_stack", "_request_ctx_stack"])
+def test_ctx_stack_deprecation_mentions_2_4(name):
+    with pytest.deprecated_call(match="Flask 2.4"):
+        getattr(flask, name)
+
+
+def test_unknown_flask_attribute():
+    with pytest.raises(AttributeError):
+        flask.does_not_exist  # noqa: B018
+
+
+def test_locked_cached_property_deprecated():
+    with pytest.deprecated_call(match="'locked_cached_property' is deprecated"):
+
+        class Example:
+            calls = 0
+
+            @flask.helpers.locked_cached_property
+            def value(self):
+                self.calls += 1
+                return 42
+
+    obj = Example()
+    assert obj.value == 42
+    assert obj.value == 42
+    assert obj.calls == 1
+
+
+def test_cached_properties_no_lock():
+    from werkzeug.utils import cached_property
+
+    from flask.helpers import locked_cached_property
+
+    for owner, name in [
+        (flask.Flask, "name"),
+        (flask.Flask, "logger"),
+        (flask.Flask, "jinja_env"),
+        (flask.Flask, "jinja_loader"),
+        (flask.Blueprint, "jinja_loader"),
+    ]:
+        attr = owner.__dict__.get(name)
+
+        if attr is None:
+            for klass in owner.__mro__:
+                if name in klass.__dict__:
+                    attr = klass.__dict__[name]
+                    break
+
+        assert isinstance(attr, cached_property), (owner, name)
+        assert not isinstance(attr, locked_cached_property), (owner, name)
+
+    app = flask.Flask(__name__)
+    assert app.jinja_env is app.jinja_env
+    assert app.logger is app.logger
+

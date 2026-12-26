@@ -8,7 +8,6 @@ from datetime import date
 
 from werkzeug.http import http_date
 
-from ..globals import request
 
 if t.TYPE_CHECKING:  # pragma: no cover
     from ..app import Flask
@@ -120,75 +119,6 @@ def _default(o: t.Any) -> t.Any:
     raise TypeError(f"Object of type {type(o).__name__} is not JSON serializable")
 
 
-def _base_encoder_defaults() -> t.Tuple[t.Any, ...]:
-    from . import JSONEncoder
-
-    return (json.JSONEncoder.default, JSONEncoder.default)
-
-
-def _warn_deprecated_config(key: str, replacement: str) -> None:
-    import warnings
-
-    warnings.warn(
-        f"The '{key}' config key is deprecated and will be removed in"
-        f" Flask 2.3. Set 'app.json.{replacement}' instead.",
-        DeprecationWarning,
-        stacklevel=4,
-    )
-
-
-def _warn_deprecated_json_attr(kind: str) -> None:
-    import warnings
-
-    warnings.warn(
-        f"'json_{kind}' is deprecated and will be removed in Flask 2.3."
-        " Customize 'app.json_provider_class' or 'app.json' instead.",
-        DeprecationWarning,
-        stacklevel=3,
-    )
-
-
-def _get_custom_json_class(obj: t.Any, kind: str) -> t.Any:
-    """Get the customized ``json_encoder`` / ``json_decoder`` class of
-    an app or blueprint without triggering the deprecation warning of
-    the property. Returns ``None`` if it was not customized. A plain
-    class attribute set by a subclass (overriding the property) is
-    honored too.
-    """
-    name = f"json_{kind}"
-    instance_attrs = getattr(obj, "__dict__", {})
-
-    # A subclass class attribute hides the property, so assignments on
-    # the instance land in the instance dict and take precedence.
-    if name in instance_attrs:
-        return instance_attrs[name]
-
-    # ``obj.__class__`` rather than ``type(obj)``: the provider holds the
-    # app as a ``weakref.proxy``.
-    for klass in obj.__class__.__mro__:
-        if name in klass.__dict__:
-            value = klass.__dict__[name]
-
-            if isinstance(value, property):
-                break
-
-            return value
-
-    return getattr(obj, f"_{name}", None)
-
-
-def _warn_deprecated_class(kind: str) -> None:
-    import warnings
-
-    warnings.warn(
-        f"Setting 'json_{kind}' on the app or a blueprint is deprecated"
-        " and will be removed in Flask 2.3. Customize 'app.json'"
-        " instead.",
-        DeprecationWarning,
-        stacklevel=4,
-    )
-
-
 class DefaultJSONProvider(JSONProvider):
     """Provide JSON operations using Python's built-in :mod:`json`
     library. Serializes the following additional data types:
@@ -245,41 +175,9 @@ class DefaultJSONProvider(JSONProvider):
         :param obj: The data to serialize.
         :param kwargs: Passed to :func:`json.dumps`.
         """
-        cls = _get_custom_json_class(self._app, "encoder")
-        bp = self._app.blueprints.get(request.blueprint) if request else None
-
-        if bp is not None:
-            bp_cls = _get_custom_json_class(bp, "encoder")
-
-            if bp_cls is not None:
-                cls = bp_cls
-
-        if cls is not None:
-            _warn_deprecated_class("encoder")
-            kwargs.setdefault("cls", cls)
-
-            # Only use the provider's default if the encoder class, or
-            # one of its bases, doesn't customize it.
-            if cls.default in _base_encoder_defaults():
-                kwargs.setdefault("default", self.default)
-        else:
-            kwargs.setdefault("default", self.default)
-
-        ensure_ascii = self._app.config["JSON_AS_ASCII"]
-        sort_keys = self._app.config["JSON_SORT_KEYS"]
-
-        if ensure_ascii is not None:
-            _warn_deprecated_config("JSON_AS_ASCII", "ensure_ascii")
-        else:
-            ensure_ascii = self.ensure_ascii
-
-        if sort_keys is not None:
-            _warn_deprecated_config("JSON_SORT_KEYS", "sort_keys")
-        else:
-            sort_keys = self.sort_keys
-
-        kwargs.setdefault("ensure_ascii", ensure_ascii)
-        kwargs.setdefault("sort_keys", sort_keys)
+        kwargs.setdefault("default", self.default)
+        kwargs.setdefault("ensure_ascii", self.ensure_ascii)
+        kwargs.setdefault("sort_keys", self.sort_keys)
         return json.dumps(obj, **kwargs)
 
     def loads(self, s: t.Union[str, bytes], **kwargs: t.Any) -> t.Any:
@@ -288,19 +186,6 @@ class DefaultJSONProvider(JSONProvider):
         :param s: Text or UTF-8 bytes.
         :param kwargs: Passed to :func:`json.loads`.
         """
-        cls = _get_custom_json_class(self._app, "decoder")
-        bp = self._app.blueprints.get(request.blueprint) if request else None
-
-        if bp is not None:
-            bp_cls = _get_custom_json_class(bp, "decoder")
-
-            if bp_cls is not None:
-                cls = bp_cls
-
-        if cls is not None:
-            _warn_deprecated_class("decoder")
-            kwargs.setdefault("cls", cls)
-
         return json.loads(s, **kwargs)
 
     def response(self, *args: t.Any, **kwargs: t.Any) -> "Response":
@@ -321,25 +206,12 @@ class DefaultJSONProvider(JSONProvider):
         """
         obj = self._prepare_response_obj(args, kwargs)
         dump_args: t.Dict[str, t.Any] = {}
-        pretty = self._app.config["JSONIFY_PRETTYPRINT_REGULAR"]
-        mimetype = self._app.config["JSONIFY_MIMETYPE"]
 
-        if pretty is not None:
-            _warn_deprecated_config("JSONIFY_PRETTYPRINT_REGULAR", "compact")
-            compact: t.Optional[bool] = not pretty
-        else:
-            compact = self.compact
-
-        if (compact is None and self._app.debug) or compact is False:
+        if (self.compact is None and self._app.debug) or self.compact is False:
             dump_args.setdefault("indent", 2)
         else:
             dump_args.setdefault("separators", (",", ":"))
 
-        if mimetype is not None:
-            _warn_deprecated_config("JSONIFY_MIMETYPE", "mimetype")
-        else:
-            mimetype = self.mimetype
-
         return self._app.response_class(
-            f"{self.dumps(obj, **dump_args)}\n", mimetype=mimetype
+            f"{self.dumps(obj, **dump_args)}\n", mimetype=self.mimetype
         )
