@@ -767,14 +767,6 @@ def show_server_banner(debug, app_import_path):
     if debug is not None:
         click.echo(f" * Debug mode: {'on' if debug else 'off'}")
 
-    # Werkzeug < 2.2 does not show this warning itself.
-    click.secho(
-        "   WARNING: This is a development server. Do not use it in a"
-        " production deployment. Use a production WSGI server instead.",
-        fg="red",
-        bold=True,
-    )
-
 
 class CertParamType(click.ParamType):
     """Click option type for the ``--cert`` option. Allows either an

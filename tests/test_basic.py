@@ -2303,7 +2303,17 @@ def test_run_flask_env_deprecated(monkeypatch, app, capsys):
     captured = capsys.readouterr()
     assert "'FLASK_ENV' is deprecated" in captured.err
     assert "Environment" not in captured.out
-    assert "WARNING: This is a development server." in captured.out
+    # Werkzeug >= 2.2.2 shows the development server warning itself.
+    assert "WARNING: This is a development server." not in captured.out
+
+
+def test_env_defaults_to_production(monkeypatch):
+    monkeypatch.delenv("FLASK_ENV", raising=False)
+    app = flask.Flask(__name__)
+    assert app.config["ENV"] == "production"
+
+    with pytest.deprecated_call(match="'app.env' is deprecated"):
+        assert app.env == "production"
 
 
 def test_run_flask_debug(monkeypatch, app):

@@ -1082,7 +1082,8 @@ def test_server_banner(capsys):
     out = capsys.readouterr().out
     assert " * Serving Flask app 'hello'" in out
     assert " * Debug mode: on" in out
-    assert "WARNING: This is a development server." in out
+    # Werkzeug >= 2.2.2 shows the development server warning itself.
+    assert "WARNING: This is a development server." not in out
     assert "Environment" not in out
     assert "lazy loading" not in out
 
@@ -1094,3 +1095,21 @@ def test_run_from_cli_ignores_app_run(monkeypatch, capsys):
     )
     Flask("ignored").run()
     assert "Ignoring a call to 'app.run()'" in capsys.readouterr().out
+
+
+def test_shell_banner_no_env(monkeypatch, runner):
+    import code
+
+    from flask.cli import shell_command
+
+    captured = {}
+    monkeypatch.delattr(sys, "__interactivehook__", raising=False)
+    monkeypatch.setattr(
+        code, "interact", lambda banner, local: captured.update(banner=banner)
+    )
+    app = Flask("shellapp")
+    result = runner.invoke(shell_command, obj=ScriptInfo(create_app=lambda: app))
+    assert result.exit_code == 0, result.output
+    assert "App: shellapp\n" in captured["banner"]
+    assert "production" not in captured["banner"]
+    assert "Environment" not in captured["banner"]
