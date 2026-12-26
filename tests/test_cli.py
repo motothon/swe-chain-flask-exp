@@ -1151,7 +1151,8 @@ def test_run_banner(test_apps, runner, run_simple_calls, args, debug_line):
     assert result.exit_code == 0, result.output
     assert " * Serving Flask app 'cliapp.app:testapp'" in result.output
     assert f" * Debug mode: {debug_line}" in result.output
-    assert "WARNING: This is a development server." in result.output
+    # Werkzeug's run_simple shows the development server warning itself.
+    assert "development server" not in result.output
     assert "Environment:" not in result.output
     assert "lazy loading" not in result.output
 

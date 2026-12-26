@@ -432,4 +432,4 @@ def test_werkzeug_requirement_floor():
     setup_py = os.path.join(os.path.dirname(__file__), os.pardir, "setup.py")
 
     with open(setup_py, encoding="utf-8") as f:
-        assert '"Werkzeug>=2.2.0"' in f.read()
+        assert '"Werkzeug>=2.2.2"' in f.read()

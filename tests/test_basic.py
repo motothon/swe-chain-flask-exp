@@ -2297,6 +2297,29 @@ def test_app_env_deprecated(app):
     assert not app.debug
 
 
+def test_env_defaults_to_production_without_warning(recwarn):
+    app = flask.Flask(__name__)
+    assert app.config["ENV"] == "production"
+    assert not app.debug
+    assert not [w for w in recwarn if issubclass(w.category, DeprecationWarning)]
+
+
+def test_empty_flask_env_defaults_to_production(monkeypatch):
+    monkeypatch.setenv("FLASK_ENV", "")
+
+    with pytest.deprecated_call():
+        app = flask.Flask(__name__)
+
+    assert app.config["ENV"] == "production"
+    assert not app.debug
+
+
+def test_app_run_keeps_production_env_default(app, monkeypatch):
+    monkeypatch.setattr(werkzeug.serving, "run_simple", lambda *a, **k: None)
+    app.run()
+    assert app.config["ENV"] == "production"
+
+
 def test_flask_env_deprecated_but_honored(monkeypatch):
     monkeypatch.setenv("FLASK_ENV", "development")
 
