@@ -208,3 +208,18 @@ def test_clean_pop(app):
 
     assert called == ["flask_test", "TEARDOWN"]
     assert not flask.current_app
+
+
+def test_app_ctx_globals_attributes(app):
+    with app.app_context():
+        flask.g.value = 1
+        assert flask.g.value == 1
+        assert "value" in flask.g
+        del flask.g.value
+        assert "value" not in flask.g
+
+        with pytest.raises(AttributeError):
+            flask.g.missing
+
+        with pytest.raises(AttributeError):
+            del flask.g.missing

@@ -188,3 +188,23 @@ def test_from_pyfile_weird_encoding(tmpdir, encoding):
     app.config.from_pyfile(str(f))
     value = app.config["TEST_VALUE"]
     assert value == "föö"
+
+
+def test_config_from_json_deprecated():
+    app = flask.Flask(__name__)
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+
+    with pytest.deprecated_call():
+        app.config.from_json(os.path.join(current_dir, "static", "config.json"))
+
+    common_object_test(app)
+
+
+def test_config_from_json_missing_silent():
+    app = flask.Flask(__name__)
+
+    with pytest.deprecated_call():
+        assert not app.config.from_json("missing.json", silent=True)
+
+    with pytest.deprecated_call(), pytest.raises(OSError):
+        app.config.from_json("missing.json")

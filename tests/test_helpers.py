@@ -98,6 +98,27 @@ class TestSendfile:
         assert rv.data.strip() == b"Hello Subdomain"
         rv.close()
 
+    def test_send_from_directory_path_kwarg(self, app, req_ctx):
+        app.root_path = os.path.join(
+            os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
+        )
+        rv = flask.send_from_directory("static", path="hello.txt")
+        rv.direct_passthrough = False
+        assert rv.data.strip() == b"Hello Subdomain"
+        rv.close()
+
+    def test_send_from_directory_filename_deprecated(self, app, req_ctx):
+        app.root_path = os.path.join(
+            os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
+        )
+
+        with pytest.deprecated_call():
+            rv = flask.send_from_directory("static", filename="hello.txt")
+
+        rv.direct_passthrough = False
+        assert rv.data.strip() == b"Hello Subdomain"
+        rv.close()
+
 
 class TestUrlFor:
     def test_url_for_with_anchor(self, app, req_ctx):
