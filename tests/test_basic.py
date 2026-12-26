@@ -2088,3 +2088,31 @@ def test_redirect_location_relative(app, client):
 
     rv = client.get("/absolute")
     assert rv.headers["Location"] == "https://example.com/target"
+
+
+def test_after_request_decorators_return_function(app):
+    """The response hook decorators return the original function, so
+    custom response classes are preserved for type checkers.
+    """
+
+    class MyResponse(flask.Response):
+        pass
+
+    app.response_class = MyResponse
+    bp = flask.Blueprint("hooks", __name__)
+
+    def hook(response: MyResponse) -> MyResponse:
+        response.headers["X-Hook"] = "1"
+        return response
+
+    assert app.after_request(hook) is hook
+    assert bp.after_app_request(hook) is hook
+    app.register_blueprint(bp)
+
+    @app.route("/")
+    def index():
+        assert flask.after_this_request(hook) is hook
+        return "ok"
+
+    rv = app.test_client().get("/")
+    assert rv.headers["X-Hook"] == "1"

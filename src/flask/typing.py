@@ -34,7 +34,10 @@ ResponseReturnValue = t.Union[
 ]
 
 AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints are named
-AfterRequestCallable = t.Callable[["Response"], "Response"]
+# Response classes are often subclassed, so an after request function
+# may take and return any response type.
+ResponseClass = t.TypeVar("ResponseClass", bound="Response")
+AfterRequestCallable = t.Callable[[ResponseClass], ResponseClass]
 BeforeFirstRequestCallable = t.Callable[[], None]
 BeforeRequestCallable = t.Callable[[], t.Optional[ResponseReturnValue]]
 TeardownCallable = t.Callable[[t.Optional[BaseException]], None]
@@ -56,3 +59,4 @@ T_template_filter = t.TypeVar("T_template_filter", bound=TemplateFilterCallable)
 T_template_global = t.TypeVar("T_template_global", bound=TemplateGlobalCallable)
 T_template_test = t.TypeVar("T_template_test", bound=TemplateTestCallable)
 T_error_handler = t.TypeVar("T_error_handler", bound=ErrorHandlerCallable)
+T_after_request = t.TypeVar("T_after_request", bound=t.Callable[[t.Any], t.Any])

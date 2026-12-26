@@ -1,5 +1,26 @@
 .. currentmodule:: flask
 
+Version 2.1.3
+-------------
+
+Unreleased
+
+-   Inline some optional imports that are only used for certain CLI
+    commands, so ``python-dotenv``, ``ssl``, and ``importlib_metadata``
+    are only imported when loading env files, validating ``--cert``,
+    or discovering plugin commands.
+-   Relax type annotation for ``after_request`` functions, and preserve
+    the decorated function's type for ``after_request``,
+    ``after_app_request``, and ``after_this_request``.
+-   ``instance_path`` for namespace packages uses the path closest to
+    the imported submodule.
+-   A package is only detected as installed to the system when its
+    path is inside ``sys.prefix``, not when it only shares a string
+    prefix with it.
+-   Clearer error message when ``render_template`` and
+    ``render_template_string`` are used outside an application context.
+
+
 Version 2.1.2
 -------------
 

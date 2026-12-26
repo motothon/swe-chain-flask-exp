@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import pathlib
 import pkgutil
 import sys
 import typing as t
@@ -23,6 +24,7 @@ from .typing import AppOrBlueprintKey
 from .typing import BeforeRequestCallable
 from .typing import ErrorHandlerCallable
 from .typing import F
+from .typing import T_after_request
 from .typing import T_error_handler
 from .typing import TeardownCallable
 from .typing import TemplateContextProcessorCallable
@@ -448,7 +450,7 @@ class Scaffold:
         view_func: t.Optional[t.Callable] = None,
         provide_automatic_options: t.Optional[bool] = None,
         **options: t.Any,
-    ) -> t.Callable:
+    ) -> None:
         """Register a rule for routing incoming requests and building
         URLs. The :meth:`route` decorator is a shortcut to call this
         with the ``view_func`` argument. These are equivalent:
@@ -554,7 +556,7 @@ class Scaffold:
         return f
 
     @setupmethod
-    def after_request(self, f: AfterRequestCallable) -> AfterRequestCallable:
+    def after_request(self, f: T_after_request) -> T_after_request:
         """Register a function to run after each request to this object.
 
         The function is called with the response object, and must return
@@ -773,8 +775,52 @@ def _matching_loader_thinks_module_is_package(loader, mod_name):
     )
 
 
-def _find_package_path(root_mod_name):
+def _path_is_relative_to(path: pathlib.PurePath, base: str) -> bool:
+    # Path.is_relative_to doesn't exist until Python 3.9
+    try:
+        path.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
+def _find_namespace_search_location(root_spec, import_name):
+    """Pick the location in a namespace package's search path that
+    contains the imported submodule. Fall back to the first location.
+    """
+    locations = list(root_spec.submodule_search_locations)
+    root_mod_name = import_name.partition(".")[0]
+
+    if import_name != root_mod_name:
+        try:
+            package_spec = importlib.util.find_spec(import_name)
+        except Exception:
+            # Any failure finding the submodule falls back to the first
+            # location, as before.
+            package_spec = None
+
+        package_paths: t.List[str] = []
+
+        if package_spec is not None:
+            if package_spec.submodule_search_locations:
+                package_paths.extend(package_spec.submodule_search_locations)
+            elif package_spec.origin not in {"namespace", None}:
+                package_paths.append(package_spec.origin)
+
+        for package_path in package_paths:
+            pure_path = pathlib.PurePath(package_path)
+
+            for location in locations:
+                if _path_is_relative_to(pure_path, location):
+                    return location
+
+    return locations[0]
+
+
+def _find_package_path(import_name):
     """Find the path that contains the package or module."""
+    root_mod_name, _, _ = import_name.partition(".")
+
     try:
         spec = importlib.util.find_spec(root_mod_name)
 
@@ -790,7 +836,9 @@ def _find_package_path(root_mod_name):
     else:
         # namespace package
         if spec.origin in {"namespace", None}:
-            return os.path.dirname(next(iter(spec.submodule_search_locations)))
+            return os.path.dirname(
+                _find_namespace_search_location(spec, import_name)
+            )
         # a package (with __init__.py)
         elif spec.submodule_search_locations:
             return os.path.dirname(os.path.dirname(spec.origin))
@@ -838,12 +886,11 @@ def find_package(import_name: str):
     for import. If the package is not installed, it's assumed that the
     package was imported from the current working directory.
     """
-    root_mod_name, _, _ = import_name.partition(".")
-    package_path = _find_package_path(root_mod_name)
+    package_path = _find_package_path(import_name)
     py_prefix = os.path.abspath(sys.prefix)
 
     # installed to the system
-    if package_path.startswith(py_prefix):
+    if _path_is_relative_to(pathlib.PurePath(package_path), py_prefix):
         return py_prefix, package_path
 
     site_parent, site_folder = os.path.split(package_path)

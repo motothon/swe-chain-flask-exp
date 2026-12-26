@@ -1,7 +1,10 @@
 # This file was part of Flask-CLI and was modified under the terms of
 # its Revised BSD License. Copyright © 2015 CERN.
+import importlib.metadata
+import importlib.util
 import os
 import ssl
+import subprocess
 import sys
 import types
 from functools import partial
@@ -16,7 +19,6 @@ from flask import Blueprint
 from flask import current_app
 from flask import Flask
 from flask.cli import AppGroup
-from flask.cli import dotenv
 from flask.cli import find_best_app
 from flask.cli import FlaskGroup
 from flask.cli import get_version
@@ -488,7 +490,9 @@ class TestRoutes:
         assert "No routes were registered." in result.output
 
 
-need_dotenv = pytest.mark.skipif(dotenv is None, reason="dotenv is not installed")
+need_dotenv = pytest.mark.skipif(
+    importlib.util.find_spec("dotenv") is None, reason="dotenv is not installed"
+)
 
 
 @need_dotenv
@@ -526,11 +530,37 @@ def test_dotenv_path(monkeypatch):
     assert "FOO" in os.environ
 
 
-def test_dotenv_optional(monkeypatch):
-    monkeypatch.setattr("flask.cli.dotenv", None)
+def test_dotenv_optional(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "dotenv", None)
     monkeypatch.chdir(test_path)
-    load_dotenv()
+    assert not load_dotenv()
     assert "FOO" not in os.environ
+    assert "pip install python-dotenv" in capsys.readouterr().err
+
+
+def test_cli_import_does_not_load_optional_modules():
+    """Importing the CLI or running unrelated commands must not import
+    the optional dotenv or importlib_metadata support modules.
+    """
+    code = (
+        "import sys\n"
+        "sys.modules['dotenv'] = None\n"
+        "sys.modules['importlib_metadata'] = None\n"
+        "import flask.cli\n"
+        "from flask import Flask\n"
+        "from click.testing import CliRunner\n"
+        "app = Flask('a')\n"
+        "@app.cli.command('hello')\n"
+        "def hello():\n"
+        "    print('hi')\n"
+        "cli = flask.cli.FlaskGroup(create_app=lambda: app, load_dotenv=False)\n"
+        "r = CliRunner().invoke(cli, ['hello'])\n"
+        "assert r.exit_code == 0, r.output\n"
+        "assert r.output == 'hi\\n', r.output\n"
+    )
+    subprocess.run([sys.executable, "-c", code], check=True)
+    code = "import sys, flask.cli; assert 'dotenv' not in sys.modules"
+    subprocess.run([sys.executable, "-c", code], check=True)
 
 
 @need_dotenv
@@ -598,7 +628,7 @@ def test_run_cert_import(monkeypatch):
 
 
 def test_run_cert_no_ssl(monkeypatch):
-    monkeypatch.setattr("flask.cli.ssl", None)
+    monkeypatch.setitem(sys.modules, "ssl", None)
     with pytest.raises(click.BadParameter):
         run_command.make_context("run", ["--cert", "not_here"])
 
@@ -847,9 +877,11 @@ class _SelectableEntryPoints:
 def test_plugin_commands_without_setuptools(monkeypatch, runner, entry_points):
     # pkg_resources (setuptools) is not available.
     monkeypatch.setitem(sys.modules, "pkg_resources", None)
-    monkeypatch.setattr(
-        "flask.cli.metadata", types.SimpleNamespace(entry_points=entry_points)
-    )
+    if sys.version_info < (3, 10):
+        # Use the standard library fallback when the backport is absent.
+        monkeypatch.setitem(sys.modules, "importlib_metadata", None)
+
+    monkeypatch.setattr(importlib.metadata, "entry_points", entry_points)
     cli = FlaskGroup(create_app=lambda: Flask("plugins"))
     result = runner.invoke(cli, ["--help"])
     assert result.exit_code == 0

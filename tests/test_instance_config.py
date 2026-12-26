@@ -119,3 +119,49 @@ def test_egg_installed_paths(install_egg, modules_tmpdir, modules_tmpdir_prefix)
     finally:
         if "site_egg" in sys.modules:
             del sys.modules["site_egg"]
+
+
+@pytest.mark.parametrize("as_module", [False, True])
+def test_uninstalled_namespace_paths(tmpdir, monkeypatch, purge_module, as_module):
+    def create_namespace(package):
+        project = tmpdir.join(f"project-{package}")
+        monkeypatch.syspath_prepend(str(project))
+        source = "import flask\napp = flask.Flask(__name__)\n"
+
+        if as_module:
+            project.join("namespace").join(f"{package}.py").write(source, ensure=True)
+        else:
+            project.join("namespace").join(package).join("__init__.py").write(
+                source, ensure=True
+            )
+
+        return project
+
+    # package2 is created first, so the other project comes first on
+    # sys.path and in the namespace's search locations.
+    project2 = create_namespace("package2")
+    _ = create_namespace("package1")
+    purge_module("namespace.package2")
+    purge_module("namespace")
+    sys.modules.pop("namespace", None)
+
+    from namespace.package2 import app
+
+    assert app.instance_path == str(project2.join("instance"))
+
+
+def test_prefix_sibling_is_not_installed(tmpdir, monkeypatch, purge_module):
+    """A path that only shares a string prefix with ``sys.prefix`` is
+    not considered installed.
+    """
+    monkeypatch.setattr(sys, "prefix", str(tmpdir.join("env")))
+    project = tmpdir.join("env2")
+    project.join("sibling_app.py").write(
+        "import flask\napp = flask.Flask(__name__)\n", ensure=True
+    )
+    monkeypatch.syspath_prepend(str(project))
+    purge_module("sibling_app")
+
+    from sibling_app import app
+
+    assert app.instance_path == str(project.join("instance"))

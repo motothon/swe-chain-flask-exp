@@ -12,6 +12,7 @@ from .signals import appcontext_popped
 from .signals import appcontext_pushed
 from .typing import AfterRequestCallable
 from .typing import F
+from .typing import T_after_request
 
 if t.TYPE_CHECKING:
     from .app import Flask
@@ -111,7 +112,7 @@ class _AppCtxGlobals:
         return object.__repr__(self)
 
 
-def after_this_request(f: AfterRequestCallable) -> AfterRequestCallable:
+def after_this_request(f: T_after_request) -> T_after_request:
     """Executes a function after this request.  This is useful to modify
     response objects.  The function is passed the response object and has
     to return the same or a new one.
