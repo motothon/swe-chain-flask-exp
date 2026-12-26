@@ -1,5 +1,17 @@
 .. currentmodule:: flask
 
+Version 2.2.4
+-------------
+
+Unreleased
+
+-   Update for compatibility with Werkzeug 2.3.
+-   ``session_transaction`` raises ``TypeError`` instead of
+    ``RuntimeError`` when the test client has cookies disabled.
+-   ``url_for`` quotes ``_anchor`` with ``urllib.parse.quote``, leaving
+    characters valid in a URL fragment unescaped.
+
+
 Version 2.2.3
 -------------
 

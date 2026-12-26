@@ -208,10 +208,34 @@ def test_session_transactions_keep_context(app, client, req_ctx):
 
 def test_session_transaction_needs_cookies(app):
     c = app.test_client(use_cookies=False)
-    with pytest.raises(RuntimeError) as e:
+
+    with pytest.raises(TypeError, match="Cookies are disabled."):
         with c.session_transaction():
             pass
-    assert "cookies" in str(e.value)
+
+
+def test_session_transaction_round_trips_cookie(app, client):
+    @app.route("/get")
+    def get():
+        return str(flask.session.get("value"))
+
+    with client.session_transaction() as sess:
+        sess["value"] = 42
+
+    assert client.get("/get").data == b"42"
+
+    with client.session_transaction() as sess:
+        assert sess["value"] == 42
+
+
+def test_full_url_request_with_query(app, client):
+    @app.route("/action", subdomain="sub")
+    def action():
+        return flask.request.url
+
+    app.config["SERVER_NAME"] = "example.com"
+    rv = client.get("http://sub.example.com/action?a=b%20c")
+    assert rv.data == b"http://sub.example.com/action?a=b%20c"
 
 
 def test_test_client_context_binding(app, client):
@@ -518,3 +542,49 @@ def test_client_preserves_context_on_exception(app, client):
         assert flask.g.value == "set"
 
     assert not flask.request
+
+
+@pytest.mark.parametrize("new_signature", [True, False])
+def test_session_transaction_werkzeug_23_cookie_api(app, new_signature):
+    """Simulate the Werkzeug >= 2.3 cookie interface (``_cookies`` and
+    helper methods) to check session transactions use it."""
+    from flask.testing import FlaskClient
+
+    calls = {}
+
+    class NewApiClient(FlaskClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._cookies = {}
+
+        def _add_cookies_to_wsgi(self, environ):
+            calls["add"] = environ.get("SERVER_NAME")
+
+        if new_signature:
+
+            def _update_cookies_from_response(self, server_name, path, headers):
+                calls["update"] = (server_name, path, headers)
+
+        else:
+
+            def _update_cookies_from_response(self, server_name, headers):
+                calls["update"] = (server_name, headers)
+
+    client = NewApiClient(app, app.response_class)
+
+    with client.session_transaction() as sess:
+        sess["value"] = 42
+
+    assert calls["add"] == "localhost"
+    server_name, *rest = calls["update"]
+    assert server_name == "localhost"
+    assert any(h.startswith("session=") for h in rest[-1])
+
+    if new_signature:
+        assert rest[0] == "/"
+
+    client._cookies = None
+
+    with pytest.raises(TypeError, match="Cookies are disabled."):
+        with client.session_transaction():
+            pass

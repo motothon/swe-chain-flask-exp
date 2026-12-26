@@ -1,13 +1,14 @@
+import inspect
 import typing as t
 from contextlib import contextmanager
 from contextlib import ExitStack
 from copy import copy
 from types import TracebackType
+from urllib.parse import urlsplit
 
 import werkzeug.test
 from click.testing import CliRunner
 from werkzeug.test import Client
-from werkzeug.urls import url_parse
 from werkzeug.wrappers import Request as BaseRequest
 
 from .cli import ScriptInfo
@@ -68,7 +69,7 @@ class EnvironBuilder(werkzeug.test.EnvironBuilder):
             if url_scheme is None:
                 url_scheme = app.config["PREFERRED_URL_SCHEME"]
 
-            url = url_parse(path)
+            url = urlsplit(path)
             base_url = (
                 f"{url.scheme or url_scheme}://{url.netloc or http_host}"
                 f"/{app_root.lstrip('/')}"
@@ -138,15 +139,28 @@ class FlaskClient(Client):
         :meth:`~flask.Flask.test_request_context` which are directly
         passed through.
         """
-        if self.cookie_jar is None:
-            raise RuntimeError(
-                "Session transactions only make sense with cookies enabled."
+        # Werkzeug >= 2.3 replaced ``cookie_jar`` with ``_cookies``.
+        if hasattr(self, "_cookies"):
+            cookie_storage = self._cookies  # type: ignore[attr-defined]
+        else:
+            cookie_storage = self.cookie_jar
+
+        if cookie_storage is None:
+            raise TypeError(
+                "Cookies are disabled. Create a client with 'use_cookies=True'."
             )
+
         app = self.application
-        environ_overrides = kwargs.setdefault("environ_overrides", {})
-        self.cookie_jar.inject_wsgi(environ_overrides)
+        ctx = app.test_request_context(*args, **kwargs)
+
+        # Werkzeug >= 2.3 needs a full WSGI environ to match cookies.
+        if hasattr(self, "_add_cookies_to_wsgi"):
+            self._add_cookies_to_wsgi(ctx.request.environ)  # type: ignore[attr-defined]
+        else:
+            self.cookie_jar.inject_wsgi(ctx.request.environ)  # type: ignore[union-attr]
+
         outer_reqctx = _cv_request.get(None)
-        with app.test_request_context(*args, **kwargs) as c:
+        with ctx as c:
             session_interface = app.session_interface
             sess = session_interface.open_session(app, c.request)
             if sess is None:
@@ -171,8 +185,25 @@ class FlaskClient(Client):
             resp = app.response_class()
             if not session_interface.is_null_session(sess):
                 session_interface.save_session(app, sess, resp)
-            headers = resp.get_wsgi_headers(c.request.environ)
-            self.cookie_jar.extract_wsgi(c.request.environ, headers)
+
+            if hasattr(self, "_update_cookies_from_response"):
+                server_name = c.request.host.partition(":")[0]
+                set_cookies = resp.headers.getlist("Set-Cookie")
+
+                update = self._update_cookies_from_response  # type: ignore
+                params = inspect.signature(update).parameters
+
+                if len(params) >= 3:
+                    # Werkzeug >= 2.3.3 takes (server_name, path, headers)
+                    update(server_name, c.request.path, set_cookies)
+                else:
+                    # Werkzeug >= 2.3.0, < 2.3.3 takes (server_name, headers)
+                    update(server_name, set_cookies)
+            else:
+                headers = resp.get_wsgi_headers(c.request.environ)
+                self.cookie_jar.extract_wsgi(  # type: ignore[union-attr]
+                    c.request.environ, headers
+                )
 
     def _copy_environ(self, other: dict) -> dict:
         out = {**self.environ_base, **other}
