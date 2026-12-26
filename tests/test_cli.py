@@ -1113,3 +1113,44 @@ def test_shell_banner_no_env(monkeypatch, runner):
     assert "App: shellapp\n" in captured["banner"]
     assert "production" not in captured["banner"]
     assert "Environment" not in captured["banner"]
+
+
+@pytest.mark.parametrize(
+    ("args", "expect"),
+    [(["--debug"], (True, True, True)), (["--no-debug"], (False, False, False))],
+)
+def test_run_debug_option(monkeypatch, runner, args, expect):
+    captured = {}
+    monkeypatch.delenv("FLASK_DEBUG", raising=False)
+    monkeypatch.setattr(
+        "werkzeug.serving.run_simple",
+        lambda *a, **k: captured.update(
+            app_debug=a[2].debug, reload=k["use_reloader"], debugger=k["use_debugger"]
+        ),
+    )
+    info = ScriptInfo(create_app=lambda: Flask("debugrun"))
+    result = runner.invoke(run_command, args, obj=info)
+    assert result.exit_code == 0, result.output
+    assert (captured["app_debug"], captured["reload"], captured["debugger"]) == expect
+
+
+def test_run_without_debug_option_unchanged(monkeypatch, runner):
+    captured = {}
+    monkeypatch.delenv("FLASK_DEBUG", raising=False)
+    monkeypatch.setattr(
+        "werkzeug.serving.run_simple",
+        lambda *a, **k: captured.update(
+            reload=k["use_reloader"], debugger=k["use_debugger"]
+        ),
+    )
+    info = ScriptInfo(create_app=lambda: Flask("debugrun"))
+    result = runner.invoke(run_command, [], obj=info)
+    assert result.exit_code == 0, result.output
+    assert "FLASK_DEBUG" not in os.environ
+    assert captured == {"reload": False, "debugger": False}
+
+
+def test_run_help_shows_debug_option(runner):
+    result = runner.invoke(run_command, ["--help"])
+    assert result.exit_code == 0
+    assert "--debug / --no-debug" in result.output

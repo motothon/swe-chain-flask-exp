@@ -1,5 +1,16 @@
 .. currentmodule:: flask
 
+Version 2.2.3
+-------------
+
+Unreleased
+
+-   Autoescape is enabled by default for ``.svg`` template files.
+-   Fix the type of ``template_folder`` to accept ``pathlib.Path``.
+-   Add ``--debug`` option to the ``flask run`` command, so both
+    ``flask --debug run`` and ``flask run --debug`` work.
+-   Add a Celery example application in ``examples/celery``.
+
 Version 2.2.2
 -------------
 

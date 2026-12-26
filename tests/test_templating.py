@@ -527,3 +527,38 @@ def test_custom_jinja_env():
 def test_render_without_app_context(func, arg):
     with pytest.raises(RuntimeError, match="outside of application context"):
         func(arg)
+
+
+def test_escaping_svg(app, client):
+    text = "<p>Hello World!"
+
+    @app.route("/")
+    def index():
+        return flask.render_template("escaping_template.svg", text=text)
+
+    assert client.get("/").data.strip() == (
+        b'<svg xmlns="http://www.w3.org/2000/svg">'
+        b"<text>&lt;p&gt;Hello World!</text></svg>"
+    )
+
+
+def test_select_jinja_autoescape_extensions(app):
+    for name in ("a.html", "a.htm", "a.xml", "a.xhtml", "a.svg"):
+        assert app.select_jinja_autoescape(name)
+
+    assert not app.select_jinja_autoescape("a.txt")
+
+
+def test_template_folder_pathlib(tmp_path):
+    from pathlib import Path
+
+    (tmp_path / "tpl").mkdir()
+    (tmp_path / "tpl" / "index.html").write_text("{{ v }}")
+    app = flask.Flask(__name__, root_path=str(tmp_path), template_folder=Path("tpl"))
+    bp = flask.Blueprint("bp", __name__, root_path=str(tmp_path), template_folder=Path("tpl"))
+    app.register_blueprint(bp)
+
+    with app.app_context():
+        assert flask.render_template("index.html", v="<x>") == "&lt;x&gt;"
+
+    assert bp.jinja_loader is not None

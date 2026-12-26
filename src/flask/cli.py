@@ -933,6 +933,10 @@ def run_command(
 
     The reloader and debugger are enabled by default with the
     '--env development' or '--debug' options.
+
+    .. versionchanged:: 2.2.3
+        Added the ``--debug/--no-debug`` option, which can be given
+        after ``run`` as well as before it.
     """
     try:
         app = info.load_app()
@@ -974,6 +978,11 @@ def run_command(
         extra_files=extra_files,
         exclude_patterns=exclude_patterns,
     )
+
+
+# Accept ``flask run --debug`` as well as ``flask --debug run``. The
+# option callback sets ``FLASK_DEBUG`` before the app is loaded.
+run_command.params.insert(0, _debug_option)
 
 
 @click.command("shell", short_help="Run a shell in the app context.")
