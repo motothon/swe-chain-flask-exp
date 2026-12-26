@@ -25,6 +25,7 @@ from flask.cli import NoAppException
 from flask.cli import prepare_import
 from flask.cli import run_command
 from flask.cli import ScriptInfo
+from flask.cli import show_server_banner
 from flask.cli import with_appcontext
 
 cwd = os.getcwd()
@@ -274,44 +275,6 @@ def test_locate_app_raises(test_apps, iname, aname):
     exc = exc_info.value
     assert exc.__cause__ is None
     assert exc.__context__ is None or exc.__suppress_context__
-
-
-def test_lazy_loading_preserves_original_error():
-    from flask.cli import DispatchingApp
-
-    class AppLoadError(Exception):
-        pass
-
-    def loader():
-        raise AppLoadError("broken app")
-
-    app = DispatchingApp(loader, use_eager_loading=False)
-    # Wait for the background loader thread to record the error.
-    import time
-
-    deadline = time.monotonic() + 5
-
-    while app._bg_loading_exc_info is None and time.monotonic() < deadline:
-        time.sleep(0.01)
-
-    assert app._bg_loading_exc_info is not None
-
-    with pytest.raises(AppLoadError, match="broken app"):
-        app({}, lambda *a: None)
-
-    # The error is only re-raised once, then loading is retried.
-    with pytest.raises(AppLoadError, match="broken app"):
-        app({}, lambda *a: None)
-
-
-def test_eager_loading_raises_original_error():
-    from flask.cli import DispatchingApp
-
-    def loader():
-        raise ZeroDivisionError("eager")
-
-    with pytest.raises(ZeroDivisionError, match="eager"):
-        DispatchingApp(loader, use_eager_loading=True)
 
 
 def test_locate_app_suppress_raise(test_apps):
@@ -828,67 +791,6 @@ def test_cli_shows_import_error_traceback(test_apps, runner):
     assert "importerrorapp.py" in result.output
 
 
-def test_lazy_loading_keeps_click_context(monkeypatch):
-    """After a debug reload the app is loaded lazily in a thread. The
-    active Click context must still be available to the app factory.
-    """
-    import flask.cli
-    from flask.cli import DispatchingApp
-
-    threads = []
-    original_thread = flask.cli.Thread
-
-    def record_thread(*args, **kwargs):
-        thread = original_thread(*args, **kwargs)
-        threads.append(thread)
-        return thread
-
-    monkeypatch.setattr(flask.cli, "Thread", record_thread)
-    seen = {}
-
-    def loader():
-        ctx = click.get_current_context(silent=True)
-        seen["ctx"] = ctx
-        seen["value"] = ctx.obj["value"] if ctx is not None else None
-        return Flask("lazy")
-
-    @click.command()
-    def cmd():
-        pass
-
-    ctx = click.Context(cmd, obj={"value": "from-cli"})
-
-    with ctx:
-        app = DispatchingApp(loader, use_eager_loading=False)
-
-    for thread in threads:
-        thread.join(5)
-
-    assert seen["ctx"] is ctx
-    assert seen["value"] == "from-cli"
-    assert app._app.name == "lazy"
-
-
-def test_lazy_loading_without_click_context():
-    import time
-    from flask.cli import DispatchingApp
-
-    seen = {}
-
-    def loader():
-        seen["ctx"] = click.get_current_context(silent=True)
-        return Flask("lazy")
-
-    app = DispatchingApp(loader, use_eager_loading=False)
-    deadline = time.monotonic() + 5
-
-    while app._app is None and time.monotonic() < deadline:
-        time.sleep(0.01)
-
-    assert app._app is not None
-    assert seen["ctx"] is None
-
-
 def _capture_run_simple(monkeypatch):
     import werkzeug.serving
 
@@ -905,7 +807,7 @@ def test_run_exclude_patterns(monkeypatch, runner):
     patterns = os.pathsep.join(["*.log", "*/node_modules/*"])
 
     result = runner.invoke(
-        run_command, ["--exclude-patterns", patterns, "--eager-loading"], obj=obj
+        run_command, ["--exclude-patterns", patterns], obj=obj
     )
 
     assert result.exit_code == 0, result.output
@@ -916,7 +818,7 @@ def test_run_exclude_patterns_default(monkeypatch, runner):
     calls = _capture_run_simple(monkeypatch)
     obj = ScriptInfo(create_app=lambda: Flask("testapp"))
 
-    result = runner.invoke(run_command, ["--eager-loading"], obj=obj)
+    result = runner.invoke(run_command, [], obj=obj)
 
     assert result.exit_code == 0, result.output
     assert calls[0][1]["exclude_patterns"] is None
@@ -929,7 +831,7 @@ def test_run_exclude_patterns_from_env(monkeypatch, runner):
 
     result = runner.invoke(
         run_command,
-        ["--eager-loading"],
+        [],
         obj=obj,
         auto_envvar_prefix="FLASK_RUN",
         env={"FLASK_RUN_EXCLUDE_PATTERNS": "*.tmp"},
@@ -937,6 +839,100 @@ def test_run_exclude_patterns_from_env(monkeypatch, runner):
 
     assert result.exit_code == 0, result.output
     assert calls[0][1]["exclude_patterns"] == ["*.tmp"]
+
+
+def test_run_no_loading_mode_option(monkeypatch, runner):
+    calls = _capture_run_simple(monkeypatch)
+    obj = ScriptInfo(create_app=lambda: Flask("testapp"))
+
+    for option in ("--eager-loading", "--lazy-loading"):
+        result = runner.invoke(run_command, [option], obj=obj)
+        assert result.exit_code == 2
+        assert "no such option" in result.output
+
+    assert calls == []
+
+
+def test_run_loads_app_at_startup(monkeypatch, runner):
+    calls = _capture_run_simple(monkeypatch)
+    loaded = []
+
+    def create_app():
+        app = Flask("testapp")
+        loaded.append(app)
+        return app
+
+    result = runner.invoke(run_command, [], obj=ScriptInfo(create_app=create_app))
+    assert result.exit_code == 0, result.output
+    # The real app is passed to the server, not a lazy dispatcher.
+    assert len(loaded) == 1
+    assert calls[0][0][2] is loaded[0]
+
+
+def test_run_load_error_fails_at_startup(monkeypatch, runner):
+    monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)
+    calls = _capture_run_simple(monkeypatch)
+
+    def create_app():
+        raise ZeroDivisionError("startup")
+
+    result = runner.invoke(run_command, [], obj=ScriptInfo(create_app=create_app))
+    assert result.exit_code == 1
+    assert isinstance(result.exception, ZeroDivisionError)
+    assert calls == []
+
+
+def test_run_load_error_in_reloader_keeps_serving(monkeypatch, runner, capsys):
+    monkeypatch.setenv("WERKZEUG_RUN_MAIN", "true")
+    calls = _capture_run_simple(monkeypatch)
+
+    class AppLoadError(Exception):
+        pass
+
+    def create_app():
+        raise AppLoadError("broken app")
+
+    result = runner.invoke(run_command, [], obj=ScriptInfo(create_app=create_app))
+    # The reloader is not terminated, the server still starts.
+    assert result.exit_code == 0, result.output
+    assert len(calls) == 1
+    app = calls[0][0][2]
+
+    # The error is raised when the server calls the app, so the
+    # debugger can show it.
+    with pytest.raises(AppLoadError, match="broken app"):
+        app({}, lambda *a: None)
+
+
+@pytest.mark.parametrize("debug", [True, False])
+def test_server_banner(monkeypatch, capsys, debug):
+    monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)
+    show_server_banner(debug, "hello")
+    out = capsys.readouterr().out
+    assert " * Serving Flask app 'hello'" in out
+    assert f" * Debug mode: {'on' if debug else 'off'}" in out
+    # The warning is always shown, there is no environment line.
+    assert "WARNING: This is a development server." in out
+    assert "Environment" not in out
+    assert "lazy loading" not in out
+
+
+def test_server_banner_hidden_in_reloader(monkeypatch, capsys):
+    monkeypatch.setenv("WERKZEUG_RUN_MAIN", "true")
+    show_server_banner(True, "hello")
+    assert capsys.readouterr().out == ""
+
+
+def test_app_run_ignored_from_cli(monkeypatch, capsys):
+    import werkzeug.serving
+
+    monkeypatch.setenv("FLASK_RUN_FROM_CLI", "true")
+    monkeypatch.delenv("WERKZEUG_RUN_MAIN", raising=False)
+    calls = []
+    monkeypatch.setattr(werkzeug.serving, "run_simple", lambda *a, **kw: calls.append(a))
+    Flask("testapp").run()
+    assert calls == []
+    assert "Ignoring a call to 'app.run()'" in capsys.readouterr().out
 
 
 @pytest.fixture
@@ -1049,3 +1045,272 @@ def test_iter_entry_points_backport_api(monkeypatch, has_select):
     monkeypatch.setitem(sys.modules, "importlib_metadata", module)
     assert list(flask.cli._iter_entry_points("flask.commands")) == [ep]
     assert list(flask.cli._iter_entry_points("other")) == []
+
+
+def test_app_option(test_apps, runner):
+    from flask.cli import cli
+
+    result = runner.invoke(cli, ["--app", "cliapp.factory:create_app", "routes"])
+    assert result.exit_code == 0, result.output
+    assert "static" in result.output
+
+    # The short option works too.
+    result = runner.invoke(cli, ["-A", "cliapp.app:testapp", "routes"])
+    assert result.exit_code == 0, result.output
+
+
+def test_app_option_precedence_over_env(test_apps, runner):
+    @click.command()
+    @with_appcontext
+    def name():
+        click.echo(current_app.name)
+
+    cli = FlaskGroup(params=[], add_default_commands=False)
+    cli.add_command(name)
+
+    result = runner.invoke(
+        cli,
+        ["--app", "cliapp.factory:create_app", "name"],
+        env={"FLASK_APP": "cliapp.app:testapp"},
+    )
+    assert result.exit_code == 0, result.output
+    assert result.output == "app\n"
+
+    # The env var is still used when the option isn't given.
+    result = runner.invoke(cli, ["name"], env={"FLASK_APP": "cliapp.app:testapp"})
+    assert result.exit_code == 0, result.output
+    assert result.output == "testapp\n"
+
+
+def test_app_option_help_shows_app_commands(test_apps, runner):
+    from flask.cli import cli
+
+    app_module = types.ModuleType("cliapp_with_cmd")
+    app = Flask("with_cmd")
+
+    @app.cli.command("custom-cmd")
+    def custom_cmd():
+        pass
+
+    app_module.app = app
+    sys.modules["cliapp_with_cmd"] = app_module
+
+    try:
+        result = runner.invoke(cli, ["--app", "cliapp_with_cmd", "--help"])
+        assert result.exit_code == 0, result.output
+        assert "custom-cmd" in result.output
+        assert "--app" in result.output
+        assert "--debug / --no-debug" in result.output
+        assert "--env-file" in result.output
+    finally:
+        sys.modules.pop("cliapp_with_cmd")
+
+
+def test_no_app_error_mentions_app_option(test_apps, monkeypatch):
+    from flask.cli import cli
+
+    monkeypatch.chdir(test_path)
+    runner = CliRunner(mix_stderr=False)
+    result = runner.invoke(cli, ["missing"])
+    assert result.exit_code == 2
+    assert "--app" in result.stderr
+    assert "FLASK_APP" in result.stderr
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "expect"),
+    [
+        (["--debug"], {}, "True"),
+        (["--no-debug"], {"FLASK_DEBUG": "1"}, "False"),
+        ([], {"FLASK_DEBUG": "1"}, "True"),
+        ([], {}, "False"),
+    ],
+)
+def test_debug_option(runner, args, env, expect):
+    @click.command()
+    @with_appcontext
+    def debug():
+        click.echo(str(current_app.debug))
+
+    def create_app():
+        # The flag is available while the factory runs.
+        assert os.environ.get("FLASK_DEBUG", "0") in {"0", "1"}
+        return Flask("debugapp")
+
+    cli = FlaskGroup(create_app=create_app)
+    cli.add_command(debug)
+
+    result = runner.invoke(cli, [*args, "debug"], env=env)
+    assert result.exit_code == 0, result.output
+    assert result.output == f"{expect}\n"
+
+
+def test_env_file_option(tmp_path, monkeypatch, runner):
+    monkeypatch._setitem.append((os.environ, "FLASK_STAGE_TEST", notset))
+    env_file = tmp_path / "custom.env"
+    env_file.write_text("FLASK_STAGE_TEST=from-file\n", encoding="utf-8")
+    seen = {}
+
+    def create_app():
+        # Values from the file are loaded before the app is created.
+        seen["value"] = os.environ.get("FLASK_STAGE_TEST")
+        return Flask("envfile")
+
+    cli = FlaskGroup(create_app=create_app, load_dotenv=False)
+
+    @cli.command()
+    def show():
+        click.echo(os.environ["FLASK_STAGE_TEST"])
+
+    result = runner.invoke(cli, ["--env-file", str(env_file), "show"])
+    assert result.exit_code == 0, result.output
+    assert result.output == "from-file\n"
+    assert seen["value"] == "from-file"
+
+
+def test_env_file_option_does_not_override(tmp_path, monkeypatch, runner):
+    monkeypatch.setenv("FLASK_STAGE_TEST", "from-env")
+    env_file = tmp_path / "custom.env"
+    env_file.write_text("FLASK_STAGE_TEST=from-file\n", encoding="utf-8")
+    cli = FlaskGroup(create_app=lambda: Flask("envfile"), load_dotenv=False)
+
+    @cli.command()
+    def show():
+        click.echo(os.environ["FLASK_STAGE_TEST"])
+
+    result = runner.invoke(cli, ["-e", str(env_file), "show"])
+    assert result.exit_code == 0, result.output
+    assert result.output == "from-env\n"
+
+
+def test_env_file_option_missing_file(tmp_path, runner):
+    cli = FlaskGroup(create_app=lambda: Flask("envfile"), load_dotenv=False)
+    result = runner.invoke(cli, ["--env-file", str(tmp_path / "missing.env"), "routes"])
+    assert result.exit_code == 2
+    assert "Invalid value" in result.output
+
+
+def test_env_file_option_requires_dotenv(tmp_path, monkeypatch, runner):
+    env_file = tmp_path / "custom.env"
+    env_file.write_text("A=b\n", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "dotenv", None)
+    cli = FlaskGroup(create_app=lambda: Flask("envfile"), load_dotenv=False)
+    result = runner.invoke(cli, ["--env-file", str(env_file), "routes"])
+    assert result.exit_code == 2
+    assert "python-dotenv must be installed" in result.output
+
+
+def test_flaskgroup_nested(app, runner):
+    cli = click.Group("cli")
+    flask_group = FlaskGroup(name="flask", create_app=lambda: app)
+    cli.add_command(flask_group)
+
+    @flask_group.command()
+    def show():
+        click.echo(current_app.name)
+
+    @app.cli.command()
+    def app_show():
+        click.echo(f"app {current_app.name}")
+
+    result = runner.invoke(cli, ["flask", "show"])
+    assert result.exit_code == 0, result.output
+    assert result.output == "flask_test\n"
+
+    result = runner.invoke(cli, ["flask", "app-show"])
+    assert result.exit_code == 0, result.output
+    assert result.output == "app flask_test\n"
+
+    result = runner.invoke(cli, ["flask", "--help"])
+    assert result.exit_code == 0, result.output
+    assert "app-show" in result.output
+    assert "routes" in result.output
+    # The app context pushed to look up app commands for help is popped.
+    assert not current_app
+
+
+def test_flaskgroup_nested_uses_flask_env(test_apps, runner):
+    cli = click.Group("cli")
+    cli.add_command(FlaskGroup(name="flask"))
+
+    result = runner.invoke(
+        cli, ["flask", "routes"], env={"FLASK_APP": "cliapp.factory:create_app"}
+    )
+    assert result.exit_code == 0, result.output
+    assert "static" in result.output
+
+
+def test_app_cli_has_app_context(app, runner):
+    seen = {}
+
+    def _param_cb(ctx, param, value):
+        # current_app should be available in parameter callbacks
+        seen["param"] = bool(current_app)
+        return value
+
+    @app.cli.command(with_appcontext=False)
+    @click.argument("value", callback=_param_cb)
+    def check(value):
+        loaded = click.get_current_context().obj.load_app()
+        # the loaded app should be the same as current_app
+        seen["same_app"] = current_app._get_current_object() is loaded
+        seen["value"] = value
+
+    cli = FlaskGroup(create_app=lambda: app)
+    result = runner.invoke(cli, ["check", "x"])
+    assert result.exit_code == 0, result.output
+    assert seen == {"param": True, "same_app": True, "value": "x"}
+    # The context is popped when the command finishes.
+    assert not current_app
+
+
+def test_with_appcontext_reuses_active_context(app, runner):
+    pushed = []
+
+    @app.cli.command()
+    def check():
+        click.echo(current_app.name)
+
+    from flask import appcontext_pushed
+
+    def record(sender, **kwargs):
+        pushed.append(sender)
+
+    appcontext_pushed.connect(record, app)
+
+    try:
+        cli = FlaskGroup(create_app=lambda: app)
+        result = runner.invoke(cli, ["check"])
+    finally:
+        appcontext_pushed.disconnect(record, app)
+
+    assert result.exit_code == 0, result.output
+    assert result.output == "flask_test\n"
+    # Only one app context was pushed for the command.
+    assert pushed == [app]
+
+
+def test_app_load_error_not_masked(runner):
+    def create_app():
+        raise ZeroDivisionError("factory")
+
+    cli = FlaskGroup(create_app=create_app)
+    result = runner.invoke(cli, ["missing"])
+    assert isinstance(result.exception, ZeroDivisionError)
+
+
+@pytest.mark.parametrize("value", ["development", "yes", "enabled"])
+def test_debug_env_non_boolean_value(runner, value):
+    # FLASK_DEBUG keeps its previous parsing rules, anything except
+    # 0/false/no enables debug, instead of failing as an option value.
+    @click.command()
+    @with_appcontext
+    def debug():
+        click.echo(str(current_app.debug))
+
+    cli = FlaskGroup(create_app=lambda: Flask("debugapp"))
+    cli.add_command(debug)
+
+    result = runner.invoke(cli, ["debug"], env={"FLASK_DEBUG": value})
+    assert result.exit_code == 0, result.output
+    assert result.output == "True\n"

@@ -1,5 +1,6 @@
 import typing as t
 from contextlib import contextmanager
+from contextlib import ExitStack
 from copy import copy
 from types import TracebackType
 
@@ -9,9 +10,9 @@ from werkzeug.test import Client
 from werkzeug.urls import url_parse
 from werkzeug.wrappers import Request as BaseRequest
 
-from . import _request_ctx_stack
 from .cli import ScriptInfo
-from .json import dumps as json_dumps
+from .ctx import _restore_context
+from .globals import _cv_request
 from .sessions import SessionMixin
 
 if t.TYPE_CHECKING:
@@ -87,8 +88,7 @@ class EnvironBuilder(werkzeug.test.EnvironBuilder):
         The serialization will be configured according to the config associated
         with this EnvironBuilder's ``app``.
         """
-        kwargs.setdefault("app", self.app)
-        return json_dumps(obj, **kwargs)
+        return self.app.json.dumps(obj, **kwargs)
 
 
 class FlaskClient(Client):
@@ -107,10 +107,12 @@ class FlaskClient(Client):
     """
 
     application: "Flask"
-    preserve_context = False
 
     def __init__(self, *args: t.Any, **kwargs: t.Any) -> None:
         super().__init__(*args, **kwargs)
+        self.preserve_context = False
+        self._new_contexts: t.List[t.Any] = []
+        self._context_stack = ExitStack()
         self.environ_base = {
             "REMOTE_ADDR": "127.0.0.1",
             "HTTP_USER_AGENT": f"werkzeug/{werkzeug.__version__}",
@@ -143,7 +145,7 @@ class FlaskClient(Client):
         app = self.application
         environ_overrides = kwargs.setdefault("environ_overrides", {})
         self.cookie_jar.inject_wsgi(environ_overrides)
-        outer_reqctx = _request_ctx_stack.top
+        outer_reqctx = _cv_request.get(None)
         with app.test_request_context(*args, **kwargs) as c:
             session_interface = app.session_interface
             sess = session_interface.open_session(app, c.request)
@@ -159,11 +161,12 @@ class FlaskClient(Client):
             # behavior.  It's important to not use the push and pop
             # methods of the actual request context object since that would
             # mean that cleanup handlers are called
-            _request_ctx_stack.push(outer_reqctx)
+            token = _cv_request.set(outer_reqctx)  # type: ignore[arg-type]
+
             try:
                 yield sess
             finally:
-                _request_ctx_stack.pop()
+                _cv_request.reset(token)
 
             resp = app.response_class()
             if not session_interface.is_null_session(sess):
@@ -172,11 +175,12 @@ class FlaskClient(Client):
             self.cookie_jar.extract_wsgi(c.request.environ, headers)
 
     def _copy_environ(self, other: dict) -> dict:
-        return {
-            **self.environ_base,
-            **other,
-            "flask._preserve_context": self.preserve_context,
-        }
+        out = {**self.environ_base, **other}
+
+        if self.preserve_context:
+            out["werkzeug.debug.preserve_context"] = self._new_contexts.append
+
+        return out
 
     def _request_from_builder_args(
         self, args: t.Tuple[t.Any, ...], kwargs: t.Dict[str, t.Any]
@@ -235,11 +239,31 @@ class FlaskClient(Client):
             # request is None
             request = self._request_from_builder_args(args, kwargs)
 
-        return super().open(  # type: ignore
-            request,
-            buffered=buffered,
-            follow_redirects=follow_redirects,
-        )
+        # Pop any previously preserved contexts. This prevents contexts
+        # from being preserved across redirects or multiple requests
+        # within a single block.
+        self._context_stack.close()
+        self._new_contexts.clear()
+
+        try:
+            response = super().open(  # type: ignore
+                request,
+                buffered=buffered,
+                follow_redirects=follow_redirects,
+            )
+        finally:
+            # Restore contexts that were preserved during the request,
+            # even if it raised an error. When following redirects, each
+            # redirected request calls this method again, so only the
+            # final request's contexts are kept. The contexts were already
+            # torn down at the end of the request, they are only restored
+            # for inspection.
+            while self._new_contexts:
+                ctx = self._new_contexts.pop(0)
+                self._context_stack.enter_context(_restore_context(ctx))
+
+        response.json_module = self.application.json  # type: ignore
+        return response
 
     def __enter__(self) -> "FlaskClient":
         if self.preserve_context:
@@ -254,18 +278,7 @@ class FlaskClient(Client):
         tb: t.Optional[TracebackType],
     ) -> None:
         self.preserve_context = False
-
-        # Normally the request context is preserved until the next
-        # request in the same thread comes. When the client exits we
-        # want to clean up earlier. Pop request contexts until the stack
-        # is empty or a non-preserved one is found.
-        while True:
-            top = _request_ctx_stack.top
-
-            if top is not None and top.preserved:
-                top.pop()
-            else:
-                break
+        self._context_stack.close()
 
 
 class FlaskCliRunner(CliRunner):

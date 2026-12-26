@@ -1,6 +1,7 @@
 import pytest
 
 import flask
+from flask.globals import request_ctx
 from flask.sessions import SecureCookieSessionInterface
 from flask.sessions import SessionInterface
 
@@ -111,7 +112,7 @@ def test_context_binding(app):
         assert index() == "Hello World!"
     with app.test_request_context("/meh"):
         assert meh() == "http://localhost/meh"
-    assert flask._request_ctx_stack.top is None
+    assert not flask.request
 
 
 def test_context_test(app):
@@ -147,7 +148,7 @@ class TestGreenletContextCopying:
         @app.route("/")
         def index():
             flask.session["fizz"] = "buzz"
-            reqctx = flask._request_ctx_stack.top.copy()
+            reqctx = request_ctx.copy()
 
             def g():
                 assert not flask.request
@@ -397,19 +398,130 @@ def test_copy_current_request_context_runs_outside_original(app):
     assert not flask.has_request_context()
 
 
-def test_request_context_g_deprecated(app):
+def test_request_context_g_removed(app):
     with app.test_request_context() as ctx:
         flask.g.value = 1
 
-        with pytest.deprecated_call(match="'g' on the request context"):
-            assert ctx.g.value == 1
+        # The deprecated proxy was removed, use flask.g instead.
+        assert not hasattr(ctx, "g")
+        assert flask.g.value == 1
 
-        new_g = app.app_ctx_globals_class()
-        new_g.value = 2
 
-        with pytest.deprecated_call(match="'g' on the request context"):
-            ctx.g = new_g
+def test_context_stacks_deprecated(app):
+    with pytest.deprecated_call(match="_request_ctx_stack"):
+        stack = flask._request_ctx_stack
 
-        # The behavior is preserved during the deprecation period.
-        assert flask.g.value == 2
-        assert flask._app_ctx_stack.top.g is new_g
+    with pytest.deprecated_call(match="_app_ctx_stack"):
+        app_stack = flask._app_ctx_stack
+
+    with app.test_request_context() as ctx:
+        # Reading the current context still works during the transition.
+        with pytest.deprecated_call():
+            assert stack.top is ctx
+
+        with pytest.deprecated_call():
+            assert app_stack.top.app is app
+
+    with pytest.deprecated_call():
+        assert stack.top is None
+
+
+def test_request_ctx_and_app_ctx_proxies(app):
+    assert not request_ctx
+
+    with app.test_request_context("/x") as ctx:
+        assert request_ctx._get_current_object() is ctx
+        assert flask.globals.app_ctx.app is app
+        assert request_ctx.request.path == "/x"
+
+    with pytest.raises(RuntimeError, match="request context"):
+        request_ctx.request
+
+
+def test_stream_context_teardown_on_close(app, client):
+    torn_down = []
+
+    @app.teardown_request
+    def teardown(exc):
+        torn_down.append(flask.request.path)
+
+    @app.route("/stream")
+    def stream():
+        def generate():
+            yield "a"
+            yield flask.request.args["x"]
+
+        return flask.stream_with_context(generate())
+
+    rv = client.get("/stream?x=b", buffered=False)
+    # The streamed context stays alive until the response is consumed.
+    assert torn_down == []
+    assert rv.get_data() == b"ab"
+    rv.close()
+    assert torn_down == ["/stream"]
+    assert not flask.request
+
+
+def test_stream_context_teardown_on_early_close(app, client):
+    torn_down = []
+
+    @app.teardown_request
+    def teardown(exc):
+        torn_down.append(exc)
+
+    @app.route("/stream")
+    def stream():
+        def generate():
+            yield "a"
+            yield "b"
+
+        return flask.stream_with_context(generate())
+
+    rv = client.get("/stream", buffered=False)
+    assert torn_down == []
+    # Closing without consuming still cleans up the context, once.
+    rv.close()
+    assert len(torn_down) == 1
+    assert not flask.request
+
+
+def test_client_preserved_contexts_isolated(app, client):
+    @app.route("/<name>")
+    def index(name):
+        flask.g.name = name
+        return name
+
+    with client:
+        client.get("/a")
+        assert flask.request.path == "/a"
+        assert flask.g.name == "a"
+
+        client.get("/b")
+        # Only the latest request is preserved.
+        assert flask.request.path == "/b"
+        assert flask.g.name == "b"
+
+    assert not flask.request
+    assert not flask.current_app
+
+    with pytest.raises(RuntimeError, match="nest"):
+        with client:
+            with client:
+                pass
+
+
+def test_client_preserve_follow_redirects(app, client):
+    @app.route("/start")
+    def start():
+        return flask.redirect("/end")
+
+    @app.route("/end")
+    def end():
+        return "end"
+
+    with client:
+        rv = client.get("/start", follow_redirects=True)
+        assert rv.data == b"end"
+        assert flask.request.path == "/end"
+
+    assert not flask.request

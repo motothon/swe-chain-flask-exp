@@ -5,6 +5,7 @@ import werkzeug
 import flask
 from flask import appcontext_popped
 from flask.cli import ScriptInfo
+from flask.globals import _cv_request
 from flask.json import jsonify
 from flask.testing import EnvironBuilder
 from flask.testing import FlaskClient
@@ -112,7 +113,7 @@ def test_path_is_url(app):
 
 def test_environbuilder_json_dumps(app):
     """EnvironBuilder.json_dumps() takes settings from the app."""
-    app.config["JSON_AS_ASCII"] = False
+    app.json.ensure_ascii = False
     eb = EnvironBuilder(app, json="\u20ac")
     assert eb.input_stream.read().decode("utf8") == '"\u20ac"'
 
@@ -265,16 +266,21 @@ def test_test_client_calls_teardown_handlers(app, client):
     with client:
         assert called == []
         client.get("/")
-        assert called == []
+        # Teardown runs at the end of the request, even though the
+        # context is preserved for inspection.
+        assert called == [None]
+        assert flask.request.path == "/"
+
+    # Releasing the preserved context does not run teardown again.
     assert called == [None]
 
     del called[:]
     with client:
         assert called == []
         client.get("/")
-        assert called == []
-        client.get("/")
         assert called == [None]
+        client.get("/")
+        assert called == [None, None]
     assert called == [None, None]
 
 
@@ -419,10 +425,12 @@ def test_client_pop_all_preserved(app, req_ctx, client):
     # req_ctx fixture pushed an initial context, not marked preserved
     with client:
         # request pushes a second request context, preserved by client
-        client.get("/")
+        rv = client.get("/")
 
+    # close the response, releasing the context held by stream_with_context
+    rv.close()
     # only req_ctx fixture should still be pushed
-    assert flask._request_ctx_stack.top is req_ctx
+    assert _cv_request.get(None) is req_ctx
 
 
 def test_client_as_tuple_removed(app, client):
@@ -493,3 +501,20 @@ def test_client_open_builder_with_extra_kwargs(app, client):
         builder.close()
 
     assert rv.data == b"127.0.0.1"
+
+
+def test_client_preserves_context_on_exception(app, client):
+    @app.route("/fail")
+    def fail():
+        flask.g.value = "set"
+        raise ZeroDivisionError
+
+    with client:
+        with pytest.raises(ZeroDivisionError):
+            client.get("/fail")
+
+        # The context is still available for inspection after the error.
+        assert flask.request.path == "/fail"
+        assert flask.g.value == "set"
+
+    assert not flask.request

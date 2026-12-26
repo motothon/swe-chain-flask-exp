@@ -739,9 +739,11 @@ def test_app_request_processing(app, client):
     bp = flask.Blueprint("bp", __name__)
     evts = []
 
-    @bp.before_app_first_request
-    def before_first_request():
-        evts.append("first")
+    with pytest.deprecated_call():
+
+        @bp.before_app_first_request
+        def before_first_request():
+            evts.append("first")
 
     @bp.before_app_request
     def before_app():
@@ -895,7 +897,6 @@ def test_nesting_url_prefix_only_on_one_level(app, client):
 
     parent.register_blueprint(child)
     app.register_blueprint(parent)
-    assert client.get("/child/").data == b"index"
 
     parent2 = flask.Blueprint("parent2", __name__, url_prefix="/parent2")
     child2 = flask.Blueprint("child2", __name__)
@@ -906,6 +907,8 @@ def test_nesting_url_prefix_only_on_one_level(app, client):
 
     parent2.register_blueprint(child2)
     app.register_blueprint(parent2)
+
+    assert client.get("/child/").data == b"index"
     assert client.get("/parent2/").data == b"index2"
 
 

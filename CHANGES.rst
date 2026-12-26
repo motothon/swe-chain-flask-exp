@@ -1,5 +1,71 @@
 .. currentmodule:: flask
 
+Version 2.2.0
+-------------
+
+Unreleased
+
+-   Merge changes from 2.1.3.
+-   Bump minimum required Werkzeug version to 2.2.0.
+-   Remove previously deprecated code.
+
+    -   Old names for some ``send_file`` parameters, ``attachment_filename``,
+        ``add_etags``, and ``cache_timeout``, and the ``filename``
+        parameter of ``send_from_directory``, were removed.
+    -   ``RequestContext.g`` was removed. Use ``g`` directly or from the
+        app context instead.
+
+-   Importing ``_app_ctx_stack`` and ``_request_ctx_stack`` is
+    deprecated. Contexts are managed with ``contextvars`` directly.
+    Use ``g`` to store data, or ``app_ctx`` and ``request_ctx`` from
+    ``flask.globals`` to access the current context.
+-   Preserved contexts for the test client and debugger no longer
+    delay teardown. Teardown runs at the end of every request, a
+    streamed response tears down its context when it is closed.
+-   ``Flask.propagate_exceptions``, ``session_cookie_name``,
+    ``send_file_max_age_default``, ``use_x_sendfile``,
+    ``templates_auto_reload``, and ``env`` are deprecated. Use the
+    corresponding config keys instead.
+-   The ``FLASK_ENV`` environment variable, ``get_env``, and ``app.env``
+    are deprecated. Use ``FLASK_DEBUG`` or ``--debug`` instead.
+-   Setup methods on the app raise an error after the first request is
+    handled, in debug mode or not. Setup methods on a blueprint warn
+    after it is registered. ``before_first_request`` and
+    ``before_app_first_request`` are deprecated.
+-   JSON behavior is customized through ``app.json``, an instance of
+    ``app.json_provider_class`` (``DefaultJSONProvider``). ``flask.json``
+    functions, ``jsonify``, request and response JSON, and the
+    ``tojson`` filter use it. ``JSONEncoder``, ``JSONDecoder``,
+    ``json_encoder``, ``json_decoder``, the ``app`` argument to
+    ``flask.json`` functions, ``htmlsafe_dumps``, and the
+    ``JSON_AS_ASCII``, ``JSON_SORT_KEYS``, ``JSONIFY_MIMETYPE``, and
+    ``JSONIFY_PRETTYPRINT_REGULAR`` config keys are deprecated.
+-   ``app.url_for``, ``app.redirect``, and ``app.aborter`` are used by
+    ``url_for``, ``redirect``, and ``abort``, so an app can override
+    them. ``_scheme`` implies ``_external`` in a request.
+-   A view may return a list to produce a JSON array response, or a
+    generator or iterator to stream the response.
+-   Add ``stream_template`` and ``stream_template_string``.
+-   ``View.init_every_request`` can be set to ``False`` to reuse one
+    view instance for every request.
+-   ``register_error_handler`` raises ``TypeError`` for an exception
+    instance and ``ValueError`` for a non-exception class or unknown
+    status code.
+-   Permanent session expiration times are timezone-aware UTC.
+-   The ``flask`` CLI has ``-A/--app``, ``--debug/--no-debug``, and
+    ``-e/--env-file`` options. ``FlaskGroup`` can be nested in another
+    Click group. ``app.cli`` commands and their parameter callbacks
+    always have an app context.
+-   ``flask run`` loads the app immediately, the
+    ``--eager-loading/--lazy-loading`` option was removed. Load errors
+    during a reload are shown without stopping the reloader. Calling
+    ``app.run()`` while ``flask run`` is active is ignored with a
+    message. The banner always shows the development server warning
+    and no longer shows the environment.
+-   Typing for view return values allows lists, mappings including
+    ``TypedDict``, and iterators.
+
+
 Version 2.1.3
 -------------
 

@@ -111,26 +111,13 @@ class TestSendfile:
         rv.close()
         assert not [w for w in recwarn if w.category is DeprecationWarning]
 
-    def test_send_from_directory_filename_deprecated(self, app, req_ctx):
+    def test_send_from_directory_filename_removed(self, app, req_ctx):
         app.root_path = os.path.join(
             os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
         )
 
-        with pytest.deprecated_call(match="'filename' parameter has been renamed"):
-            rv = flask.send_from_directory("static", filename="hello.txt")
-
-        rv.direct_passthrough = False
-        assert rv.data.strip() == b"Hello Subdomain"
-        rv.close()
-
-    def test_send_from_directory_filename_deprecated_missing(self, app, req_ctx):
-        app.root_path = os.path.join(
-            os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
-        )
-
-        with pytest.deprecated_call():
-            with pytest.raises(NotFound):
-                flask.send_from_directory("static", filename="missing.txt")
+        with pytest.raises(TypeError):
+            flask.send_from_directory("static", filename="hello.txt")
 
     def test_send_from_directory_requires_path(self, app, req_ctx):
         with pytest.raises(TypeError):
@@ -160,7 +147,16 @@ class TestUrlFor:
         def index():
             return "42"
 
-        pytest.raises(ValueError, flask.url_for, "index", _scheme="https")
+        pytest.raises(
+            ValueError, flask.url_for, "index", _scheme="https", _external=False
+        )
+
+    def test_url_for_with_scheme_implies_external(self, app, req_ctx):
+        @app.route("/")
+        def index():
+            return "42"
+
+        assert flask.url_for("index", _scheme="https") == "https://localhost/"
 
     def test_url_for_with_alternating_schemes(self, app, req_ctx):
         @app.route("/")
@@ -329,10 +325,28 @@ class TestHelpers:
             ("other", "other", False),
         ],
     )
-    def test_get_env(self, monkeypatch, env, ref_env, debug):
+    def test_get_env(self, monkeypatch, capsys, env, ref_env, debug):
+        monkeypatch.delenv("FLASK_DEBUG", raising=False)
         monkeypatch.setenv("FLASK_ENV", env)
+        # FLASK_ENV is only used, with a deprecation message, if
+        # FLASK_DEBUG is not set.
         assert get_debug_flag() == debug
-        assert get_env() == ref_env
+        assert "'FLASK_ENV' is deprecated" in capsys.readouterr().err
+
+        with pytest.deprecated_call(match="'FLASK_ENV' and 'get_env'"):
+            assert get_env() == ref_env
+
+    def test_debug_flag_without_env(self, monkeypatch, capsys):
+        monkeypatch.delenv("FLASK_DEBUG", raising=False)
+        monkeypatch.delenv("FLASK_ENV", raising=False)
+        assert get_debug_flag() is False
+        assert capsys.readouterr().err == ""
+
+        # FLASK_DEBUG takes precedence over the deprecated FLASK_ENV.
+        monkeypatch.setenv("FLASK_ENV", "development")
+        monkeypatch.setenv("FLASK_DEBUG", "0")
+        assert get_debug_flag() is False
+        assert capsys.readouterr().err == ""
 
     def test_make_response(self):
         app = flask.Flask(__name__)
@@ -388,29 +402,25 @@ def test_get_root_path_module_file_set(monkeypatch, tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("kwargs", "match"),
-    [
-        ({"attachment_filename": "a.txt"}, "'download_name'"),
-        ({"cache_timeout": 10}, "'max_age'"),
-        ({"add_etags": False}, "'etag'"),
-    ],
+    "kwargs",
+    [{"attachment_filename": "a.txt"}, {"cache_timeout": 10}, {"add_etags": False}],
 )
-def test_send_file_old_names_deprecated_until_2_2(app, req_ctx, kwargs, match):
-    with pytest.deprecated_call(match=match) as record:
-        rv = flask.send_file("static/index.html", **kwargs)
-
-    rv.close()
-    assert "Flask 2.2" in str(record[0].message)
+def test_send_file_old_names_removed(app, req_ctx, kwargs):
+    with pytest.raises(TypeError):
+        flask.send_file("static/index.html", **kwargs)
 
 
-def test_send_from_directory_filename_deprecated_until_2_2(app, req_ctx):
-    app.root_path = os.path.join(
-        os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
+def test_send_file_current_names(app, req_ctx):
+    rv = flask.send_file(
+        "static/index.html",
+        as_attachment=True,
+        download_name="a.txt",
+        max_age=10,
+        etag=False,
     )
-
-    with pytest.deprecated_call(match="Flask 2.2"):
-        rv = flask.send_from_directory("static", filename="hello.txt")
-
+    assert rv.headers["Content-Disposition"] == "attachment; filename=a.txt"
+    assert rv.cache_control.max_age == 10
+    assert "ETag" not in rv.headers
     rv.close()
 
 

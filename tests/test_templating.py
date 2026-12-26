@@ -388,12 +388,13 @@ def test_templates_auto_reload_debug_run(app, monkeypatch):
     monkeypatch.setattr(werkzeug.serving, "run_simple", run_simple_mock)
 
     app.run()
-    assert not app.templates_auto_reload
     assert not app.jinja_env.auto_reload
 
     app.run(debug=True)
-    assert app.templates_auto_reload
     assert app.jinja_env.auto_reload
+
+    with pytest.deprecated_call(match="templates_auto_reload"):
+        assert app.templates_auto_reload
 
 
 def test_template_loader_debugging(test_apps, monkeypatch):
@@ -453,3 +454,61 @@ def test_custom_jinja_env():
 def test_render_outside_app_context_has_clear_error(func, arg):
     with pytest.raises(RuntimeError, match="application context"):
         func(arg)
+
+
+def test_stream_template(app, client):
+    @app.route("/")
+    def index():
+        flask.g.name = "g"
+        return flask.stream_template("stream_template.html", value=23)
+
+    rv = client.get("/")
+    assert rv.data == b"23 /? g ok"
+
+
+def test_stream_template_is_lazy(app, client):
+    rendered = []
+
+    def record(sender, template, context):
+        rendered.append(template)
+
+    @app.route("/")
+    def index():
+        gen = flask.stream_template_string(
+            "{% for i in items %}{{ i }}{% endfor %}", items=range(3)
+        )
+        assert rendered == []
+        return gen
+
+    flask.template_rendered.connect(record, app)
+
+    try:
+        rv = client.get("/", buffered=False)
+        # Nothing was rendered before the response was consumed.
+        assert rendered == []
+        assert rv.get_data() == b"012"
+        assert len(rendered) == 1
+    finally:
+        flask.template_rendered.disconnect(record, app)
+        rv.close()
+
+
+def test_stream_template_string_keeps_request_context(app, client):
+    @app.route("/")
+    def index():
+        return flask.stream_template_string(
+            "{{ request.args['name'] }} {{ session.get('x', 'none') }} {{ g.y }}",
+        )
+
+    @app.before_request
+    def set_g():
+        flask.g.y = "gy"
+
+    rv = client.get("/?name=flask")
+    assert rv.data == b"flask none gy"
+
+
+def test_stream_template_outside_request(app):
+    with app.app_context():
+        rv = flask.stream_template_string("{{ 1 + 1 }}")
+        assert "".join(rv) == "2"
