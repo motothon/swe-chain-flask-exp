@@ -3,6 +3,7 @@
 import os
 import ssl
 import sys
+import threading
 import types
 from functools import partial
 from unittest.mock import patch
@@ -46,29 +47,27 @@ def test_cli_name(test_apps):
 
 
 def test_find_best_app(test_apps):
-    script_info = ScriptInfo()
-
     class Module:
         app = Flask("appname")
 
-    assert find_best_app(script_info, Module) == Module.app
+    assert find_best_app(Module) == Module.app
 
     class Module:
         application = Flask("appname")
 
-    assert find_best_app(script_info, Module) == Module.application
+    assert find_best_app(Module) == Module.application
 
     class Module:
         myapp = Flask("appname")
 
-    assert find_best_app(script_info, Module) == Module.myapp
+    assert find_best_app(Module) == Module.myapp
 
     class Module:
         @staticmethod
         def create_app():
             return Flask("appname")
 
-    app = find_best_app(script_info, Module)
+    app = find_best_app(Module)
     assert isinstance(app, Flask)
     assert app.name == "appname"
 
@@ -77,29 +76,32 @@ def test_find_best_app(test_apps):
         def create_app(foo):
             return Flask("appname")
 
-    with pytest.deprecated_call(match="Script info"):
-        app = find_best_app(script_info, Module)
+    # A required argument is no longer filled in with the script info.
+    with pytest.raises(NoAppException) as excinfo:
+        find_best_app(Module)
 
-    assert isinstance(app, Flask)
-    assert app.name == "appname"
+    assert isinstance(excinfo.value.__cause__, TypeError)
+
+    received = []
 
     class Module:
         @staticmethod
         def create_app(foo=None, script_info=None):
+            received.append((foo, script_info))
             return Flask("appname")
 
-    with pytest.deprecated_call(match="script_info"):
-        app = find_best_app(script_info, Module)
-
+    app = find_best_app(Module)
     assert isinstance(app, Flask)
     assert app.name == "appname"
+    # The factory is called without arguments, defaults are kept.
+    assert received == [(None, None)]
 
     class Module:
         @staticmethod
         def make_app():
             return Flask("appname")
 
-    app = find_best_app(script_info, Module)
+    app = find_best_app(Module)
     assert isinstance(app, Flask)
     assert app.name == "appname"
 
@@ -110,7 +112,7 @@ def test_find_best_app(test_apps):
         def create_app():
             return Flask("appname2")
 
-    assert find_best_app(script_info, Module) == Module.myapp
+    assert find_best_app(Module) == Module.myapp
 
     class Module:
         myapp = Flask("appname1")
@@ -119,32 +121,32 @@ def test_find_best_app(test_apps):
         def create_app():
             return Flask("appname2")
 
-    assert find_best_app(script_info, Module) == Module.myapp
+    assert find_best_app(Module) == Module.myapp
 
     class Module:
         pass
 
-    pytest.raises(NoAppException, find_best_app, script_info, Module)
+    pytest.raises(NoAppException, find_best_app, Module)
 
     class Module:
         myapp1 = Flask("appname1")
         myapp2 = Flask("appname2")
 
-    pytest.raises(NoAppException, find_best_app, script_info, Module)
+    pytest.raises(NoAppException, find_best_app, Module)
 
     class Module:
         @staticmethod
         def create_app(foo, bar):
             return Flask("appname2")
 
-    pytest.raises(NoAppException, find_best_app, script_info, Module)
+    pytest.raises(NoAppException, find_best_app, Module)
 
     class Module:
         @staticmethod
         def create_app():
             raise TypeError("bad bad factory!")
 
-    pytest.raises(TypeError, find_best_app, script_info, Module)
+    pytest.raises(TypeError, find_best_app, Module)
 
     class Module:
         @staticmethod
@@ -152,13 +154,12 @@ def test_find_best_app(test_apps):
             return Flask("appname2")
 
     with pytest.raises(NoAppException) as excinfo:
-        find_best_app(script_info, Module)
+        find_best_app(Module)
 
     assert isinstance(excinfo.value.__cause__, TypeError)
 
 
-def test_find_best_app_factory_kwargs(test_apps, recwarn):
-    script_info = ScriptInfo()
+def test_find_best_app_factory_kwargs(test_apps):
     received = []
 
     class Module:
@@ -167,7 +168,7 @@ def test_find_best_app_factory_kwargs(test_apps, recwarn):
             received.append(kwargs)
             return Flask("appname")
 
-    assert find_best_app(script_info, Module).name == "appname"
+    assert find_best_app(Module).name == "appname"
 
     class Module:
         @staticmethod
@@ -175,12 +176,11 @@ def test_find_best_app_factory_kwargs(test_apps, recwarn):
             received.append(args)
             return Flask("appname")
 
-    assert find_best_app(script_info, Module).name == "appname"
+    assert find_best_app(Module).name == "appname"
     assert received == [{}, ()]
-    assert not [w for w in recwarn if w.category is DeprecationWarning]
 
 
-def test_locate_app_factory_kwargs(test_apps, recwarn):
+def test_locate_app_factory_kwargs(test_apps):
     module = types.ModuleType("kwargs_factory")
     received = []
 
@@ -192,14 +192,12 @@ def test_locate_app_factory_kwargs(test_apps, recwarn):
     sys.modules["kwargs_factory"] = module
 
     try:
-        info = ScriptInfo()
-        assert locate_app(info, "kwargs_factory", "create_app").name == "appname"
-        assert locate_app(info, "kwargs_factory", "create_app(a=1)").name == "appname"
+        assert locate_app("kwargs_factory", "create_app").name == "appname"
+        assert locate_app("kwargs_factory", "create_app(a=1)").name == "appname"
     finally:
         del sys.modules["kwargs_factory"]
 
     assert received == [{}, {"a": 1}]
-    assert not [w for w in recwarn if w.category is DeprecationWarning]
 
 
 def test_lazy_load_error(monkeypatch):
@@ -293,8 +291,7 @@ def test_prepare_import(request, value, path, result):
     ),
 )
 def test_locate_app(test_apps, iname, aname, result):
-    info = ScriptInfo()
-    assert locate_app(info, iname, aname).name == result
+    assert locate_app(iname, aname).name == result
 
 
 @pytest.mark.parametrize(
@@ -316,10 +313,9 @@ def test_locate_app(test_apps, iname, aname, result):
     ),
 )
 def test_locate_app_raises(test_apps, iname, aname):
-    info = ScriptInfo()
 
     with pytest.raises(NoAppException) as excinfo:
-        locate_app(info, iname, aname)
+        locate_app(iname, aname)
 
     # The lookup failure is reported on its own, not as an error raised
     # "during handling of" an internal exception.
@@ -328,20 +324,18 @@ def test_locate_app_raises(test_apps, iname, aname):
 
 
 def test_locate_app_suppress_raise(test_apps):
-    info = ScriptInfo()
-    app = locate_app(info, "notanapp.py", None, raise_if_not_found=False)
+    app = locate_app("notanapp.py", None, raise_if_not_found=False)
     assert app is None
 
     # only direct import error is suppressed
     with pytest.raises(NoAppException):
-        locate_app(info, "cliapp.importerrorapp", None, raise_if_not_found=False)
+        locate_app("cliapp.importerrorapp", None, raise_if_not_found=False)
 
 
 def test_locate_app_inner_import_error_shows_traceback(test_apps):
-    info = ScriptInfo()
 
     with pytest.raises(NoAppException) as excinfo:
-        locate_app(info, "cliapp.missingimportapp", None)
+        locate_app("cliapp.missingimportapp", None)
 
     message = str(excinfo.value)
     assert "While importing 'cliapp.missingimportapp'" in message
@@ -350,10 +344,9 @@ def test_locate_app_inner_import_error_shows_traceback(test_apps):
 
 
 def test_locate_app_missing_module_has_no_traceback(test_apps):
-    info = ScriptInfo()
 
     with pytest.raises(NoAppException) as excinfo:
-        locate_app(info, "cliapp.notamodule", None)
+        locate_app("cliapp.notamodule", None)
 
     message = str(excinfo.value)
     assert "Could not import 'cliapp.notamodule'." in message
@@ -784,9 +777,92 @@ def test_cli_empty(app):
     assert result.exit_code == 2, f"Unexpected success:\n\n{result.output}"
 
 
-def test_click_7_deprecated():
-    with patch("flask.cli.cli"):
-        if int(click.__version__[0]) < 8:
-            pytest.deprecated_call(cli_main, match=".* Click 7 is deprecated")
-        else:
-            cli_main()
+def test_main_runs_without_warning():
+    with patch("flask.cli.cli") as cli:
+        cli_main()
+
+    cli.main.assert_called_once()
+
+
+def test_lazy_load_keeps_click_context():
+    """The app is loaded in a background thread during a lazy reload.
+    The loader can still read the Click context of the running command.
+    """
+    from flask import cli
+
+    seen = []
+    loaded = threading.Event()
+
+    def loader():
+        seen.append(click.get_current_context(silent=True))
+        loaded.set()
+        return Flask("lazy")
+
+    ctx = click.Context(click.Command("run"))
+
+    with ctx:
+        cli.DispatchingApp(loader, use_eager_loading=False)
+        assert loaded.wait(5)
+
+    assert seen == [ctx]
+
+
+def test_run_exclude_patterns(monkeypatch):
+    import werkzeug.serving
+
+    received = {}
+
+    def run_simple_mock(*args, **kwargs):
+        received.update(kwargs)
+
+    monkeypatch.setattr(werkzeug.serving, "run_simple", run_simple_mock)
+    cli = FlaskGroup(create_app=lambda: Flask("excluded"))
+    runner = CliRunner()
+
+    result = runner.invoke(cli, ["run", "--eager-loading"])
+    assert result.exit_code == 0, result.output
+    assert received["exclude_patterns"] is None
+
+    patterns = os.pathsep.join(["*.log", os.path.join("tmp", "*")])
+    result = runner.invoke(
+        cli, ["run", "--eager-loading", "--exclude-patterns", patterns]
+    )
+    assert result.exit_code == 0, result.output
+    assert received["exclude_patterns"] == ["*.log", os.path.join("tmp", "*")]
+
+
+def test_plugin_command_discovered(monkeypatch, tmp_path):
+    """A command registered under the ``flask.commands`` entry point
+    group of an installed distribution is listed and can be invoked,
+    even when setuptools (``pkg_resources``) is not installed.
+    """
+    (tmp_path / "flask_plugin_mod.py").write_text(
+        "import click\n"
+        "\n"
+        "@click.command()\n"
+        "def cli():\n"
+        "    click.echo('plugin ran')\n"
+    )
+    dist = tmp_path / "flask_plugin_test-1.0.dist-info"
+    dist.mkdir()
+    (dist / "METADATA").write_text(
+        "Metadata-Version: 2.1\nName: flask-plugin-test\nVersion: 1.0\n"
+    )
+    (dist / "entry_points.txt").write_text(
+        "[flask.commands]\nplugin-cmd = flask_plugin_mod:cli\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    monkeypatch.delitem(sys.modules, "flask_plugin_mod", raising=False)
+    monkeypatch.setitem(sys.modules, "pkg_resources", None)
+
+    cli = FlaskGroup(create_app=lambda: Flask("plugins"))
+    runner = CliRunner()
+
+    result = runner.invoke(cli, ["--help"])
+    assert result.exit_code == 0, result.output
+    assert "plugin-cmd" in result.output
+
+    result = runner.invoke(cli, ["plugin-cmd"])
+    assert result.exit_code == 0, result.output
+    assert "plugin ran" in result.output
+

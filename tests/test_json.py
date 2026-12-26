@@ -475,3 +475,33 @@ def test_default_encoder_still_passed(app, monkeypatch):
         )
 
     assert calls[0]["cls"] is flask.json.JSONEncoder
+
+
+def test_dataclass_serialized(app, app_ctx):
+    from dataclasses import dataclass
+
+    @dataclass
+    class Point:
+        x: int
+        y: int
+
+    assert flask.json.loads(flask.json.dumps(Point(1, 2))) == {"x": 1, "y": 2}
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda: flask.json.dumps({}, encoding="utf-8"),
+        lambda: flask.json.dump({}, io.StringIO(), encoding="utf-8"),
+        lambda: flask.json.dump({}, io.BytesIO()),
+    ],
+)
+def test_json_encoding_argument_removed(app, app_ctx, call):
+    with pytest.raises(TypeError):
+        call()
+
+
+def test_json_load_utf8_bytes(app, app_ctx):
+    data = '{"k": "\u00e9"}'.encode()
+    assert flask.json.loads(data) == {"k": "\u00e9"}
+    assert flask.json.load(io.BytesIO(data)) == {"k": "\u00e9"}

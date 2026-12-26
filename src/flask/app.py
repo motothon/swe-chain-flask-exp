@@ -1475,11 +1475,16 @@ class Flask(Scaffold):
         for non ``GET``, ``HEAD``, or ``OPTIONS`` requests and we're raising
         a different error instead to help debug situations.
 
+        .. versionchanged:: 2.1
+            Don't raise the debug error for a 307 or 308 redirect, which
+            preserves the method and body.
+
         :internal:
         """
         if (
             not self.debug
             or not isinstance(request.routing_exception, RequestRedirect)
+            or request.routing_exception.code in {307, 308}
             or request.method in ("GET", "HEAD", "OPTIONS")
         ):
             raise request.routing_exception  # type: ignore

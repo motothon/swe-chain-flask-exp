@@ -10,6 +10,7 @@ from flask.cli import ScriptInfo
 from flask.json import jsonify
 from flask.testing import EnvironBuilder
 from flask.testing import FlaskCliRunner
+from flask.testing import FlaskClient
 
 try:
     import blinker
@@ -74,19 +75,38 @@ def test_environ_base_modified(app, client, app_ctx):
     assert flask.g.user_agent == "Bar"
 
 
-def test_client_open_as_tuple_deprecated(app, client):
+def test_client_open_as_tuple_removed(app, client):
     @app.route("/")
     def index():
         return "ok"
 
-    with pytest.deprecated_call() as record:
-        environ, rv = client.get("/", as_tuple=True)
+    with pytest.raises(TypeError):
+        client.get("/", as_tuple=True)
 
-    assert len(record) == 1
-    assert record[0].filename == __file__
-    assert "Flask 2.1" in str(record[0].message)
-    assert rv.data == b"ok"
-    assert environ is rv.request.environ
+
+def test_custom_client_open_follows_redirects(app):
+    class CustomClient(FlaskClient):
+        def open(self, *args, **kwargs):
+            kwargs.setdefault("headers", {"X-Custom": "yes"})
+            return super().open(*args, **kwargs)
+
+    app.test_client_class = CustomClient
+
+    @app.route("/")
+    def index():
+        return flask.redirect("/target")
+
+    @app.route("/target")
+    def target():
+        return flask.request.environ.get("HTTP_X_CUSTOM", "missing")
+
+    client = app.test_client()
+    client.environ_base["HTTP_USER_AGENT"] = "Custom"
+    rv = client.get("/", follow_redirects=True)
+    assert rv.data == b"yes"
+    assert rv.request.path == "/target"
+    assert rv.request.environ["HTTP_USER_AGENT"] == "Custom"
+    assert [r.status_code for r in rv.history] == [302]
 
 
 def test_client_open_request_environ(app, client):

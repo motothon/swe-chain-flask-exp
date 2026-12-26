@@ -37,8 +37,10 @@ AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints a
 AfterRequestCallable = t.Callable[["Response"], "Response"]
 BeforeFirstRequestCallable = t.Callable[[], None]
 BeforeRequestCallable = t.Callable[[], t.Optional[ResponseReturnValue]]
-GenericException = t.TypeVar("GenericException", bound=Exception, contravariant=True)
-ErrorHandlerCallable = t.Callable[[GenericException], ResponseReturnValue]
+# This should take Exception, but that either breaks typing the argument
+# with a specific exception, or decorating multiple times with different
+# exceptions (and using a union type on the argument).
+ErrorHandlerCallable = t.Callable[[t.Any], ResponseReturnValue]
 ShellContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]
 TeardownCallable = t.Callable[[t.Optional[BaseException]], None]
 TemplateContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]

@@ -504,6 +504,18 @@ In addition to pointing to configuration files using environment variables, you
 may find it useful (or necessary) to control your configuration values directly
 from the environment.
 
+Flask can load environment variables that start with a specific prefix
+using :meth:`~flask.Config.from_prefixed_env`. ``FLASK_SECRET_KEY`` sets
+the ``SECRET_KEY`` config key. Values are parsed as JSON when possible,
+so ``FLASK_MAIL_ENABLED=false`` sets ``False``, and a value that is not
+valid JSON stays a string. Double underscores (``__``) set a key in a
+nested dict, so ``FLASK_MYAPI__credentials__username`` sets
+``app.config["MYAPI"]["credentials"]["username"]``.
+
+.. code-block:: python
+
+    app.config.from_prefixed_env()
+
 Environment variables can be set in the shell before starting the server:
 
 .. tabs::

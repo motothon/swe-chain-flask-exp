@@ -328,3 +328,39 @@ def test_copy_current_request_context_outside_request():
 def test_after_this_request_outside_request():
     with pytest.raises(RuntimeError, match="'after_this_request'"):
         flask.after_this_request(lambda response: response)
+
+
+def test_copy_current_request_context_sync_and_async(app, client):
+    pytest.importorskip("asgiref")
+
+    @app.route("/")
+    def index():
+        flask.session["fizz"] = "buzz"
+
+        @flask.copy_current_request_context
+        def sync_helper():
+            return f"{flask.request.args['q']}-{flask.session['fizz']}"
+
+        @flask.copy_current_request_context
+        async def async_helper():
+            return f"{flask.request.args['q']}-{flask.session['fizz']}"
+
+        return f"{sync_helper()}|{async_helper()}"
+
+    assert client.get("/?q=x").data == b"x-buzz|x-buzz"
+
+
+def test_request_context_g_deprecated(app):
+    with app.test_request_context() as ctx:
+        flask.g.value = 42
+
+        with pytest.deprecated_call():
+            assert ctx.g.value == 42
+
+        new_g = app.app_ctx_globals_class()
+        new_g.value = 1
+
+        with pytest.deprecated_call():
+            ctx.g = new_g
+
+        assert flask.g.value == 1

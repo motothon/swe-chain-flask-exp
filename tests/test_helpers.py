@@ -105,12 +105,36 @@ class TestSendfile:
             os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
         )
 
-        with pytest.deprecated_call(match="'path'"):
+        with pytest.deprecated_call(match="'path'.*Flask 2.2"):
             rv = flask.send_from_directory("static", filename="hello.txt")
 
         rv.direct_passthrough = False
         assert rv.data.strip() == b"Hello Subdomain"
         rv.close()
+
+    @pytest.mark.parametrize(
+        "old, new, value",
+        [
+            ("attachment_filename", "download_name", "a.txt"),
+            ("cache_timeout", "max_age", 10),
+            ("add_etags", "etag", False),
+        ],
+    )
+    def test_send_file_old_names_deprecated_until_2_2(
+        self, app, req_ctx, old, new, value
+    ):
+        path = os.path.join(app.static_folder, "index.html")
+
+        with pytest.deprecated_call(match=f"'{new}'.*Flask 2.2"):
+            old_rv = flask.send_file(path, as_attachment=True, **{old: value})
+
+        new_rv = flask.send_file(path, as_attachment=True, **{new: value})
+
+        for rv in (old_rv, new_rv):
+            rv.close()
+
+        for header in ("Content-Disposition", "Cache-Control", "ETag"):
+            assert old_rv.headers.get(header) == new_rv.headers.get(header)
 
     def test_send_from_directory_path_keyword(self, app, req_ctx):
         app.root_path = os.path.join(
@@ -354,3 +378,39 @@ def test_get_root_path_module_file_none(monkeypatch):
     mod.__file__ = None
     monkeypatch.setitem(sys.modules, name, mod)
     assert flask.helpers.get_root_path(name) == os.getcwd()
+
+
+@pytest.mark.parametrize("name", ["safe_join", "total_seconds"])
+def test_removed_deprecated_helpers(name):
+    import flask.helpers
+
+    assert not hasattr(flask.helpers, name)
+    assert not hasattr(flask, name)
+
+
+class TestRedirect:
+    def test_relative_location_kept(self, app, client):
+        @app.route("/")
+        def index():
+            return flask.redirect("/target", 301)
+
+        rv = client.get("/")
+        assert rv.status_code == 301
+        assert rv.headers["Location"] == "/target"
+
+    def test_uses_app_response_class(self, app):
+        class MyResponse(flask.Response):
+            pass
+
+        app.response_class = MyResponse
+
+        with app.app_context():
+            assert isinstance(flask.redirect("/x"), MyResponse)
+
+        assert type(flask.redirect("/x")) is flask.Response
+
+    def test_explicit_response_class(self, app, req_ctx):
+        import werkzeug
+
+        rv = flask.redirect("/x", Response=werkzeug.Response)
+        assert type(rv) is werkzeug.Response

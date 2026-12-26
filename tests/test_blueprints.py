@@ -143,10 +143,7 @@ def test_blueprint_url_defaults(app, client):
 
     app.register_blueprint(bp, url_prefix="/1", url_defaults={"bar": 23})
 
-    # Registering the same blueprint under the same name is deprecated
-    # but keeps working until Flask 2.1.
-    with pytest.warns(UserWarning, match="deprecated"):
-        app.register_blueprint(bp, url_prefix="/2", url_defaults={"bar": 19})
+    app.register_blueprint(bp, name="test2", url_prefix="/2", url_defaults={"bar": 19})
 
     assert client.get("/1/foo").data == b"23/42"
     assert client.get("/2/foo").data == b"19/42"
@@ -970,12 +967,12 @@ def test_unique_blueprint_names(app, client):
 
     app.register_blueprint(bp)
 
-    with pytest.warns(UserWarning, match="deprecated"):
-        app.register_blueprint(bp)  # same bp, same name, warning
+    with pytest.raises(ValueError, match="this blueprint"):
+        app.register_blueprint(bp)  # same bp, same name, error
 
     app.register_blueprint(bp, name="again")  # same bp, different name, ok
 
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="a different blueprint"):
         app.register_blueprint(bp2)  # different bp, same name, error
 
     app.register_blueprint(bp2, name="alt")  # different bp, different name, ok

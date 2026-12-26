@@ -15,6 +15,7 @@ from werkzeug.exceptions import Forbidden
 from werkzeug.exceptions import NotFound
 from werkzeug.http import parse_date
 from werkzeug.routing import BuildError
+from werkzeug.routing import RequestRedirect
 
 import flask
 
@@ -351,6 +352,26 @@ def test_session_using_session_settings(app, client):
     assert "path=/" in cookie
     assert "secure" in cookie
     assert "samesite" in cookie
+
+
+@pytest.mark.parametrize("httponly", [True, False])
+def test_session_clear_keeps_httponly(app, client, httponly):
+    app.config["SESSION_COOKIE_HTTPONLY"] = httponly
+
+    @app.route("/set")
+    def set_session():
+        flask.session["testing"] = 42
+        return ""
+
+    @app.route("/clear")
+    def clear():
+        flask.session.clear()
+        return ""
+
+    client.get("/set")
+    cookie = client.get("/clear").headers["set-cookie"].lower()
+    assert "session=;" in cookie
+    assert ("httponly" in cookie) is httponly
 
 
 def test_session_using_samesite_attribute(app, client):
@@ -1727,7 +1748,9 @@ def test_before_first_request_functions_concurrent(app, client):
     assert app.got_first_request
 
 
-def test_routing_redirect_debugging(app, client):
+@pytest.mark.parametrize("code", [301, 302, 303])
+def test_routing_redirect_debugging(monkeypatch, app, client, code):
+    monkeypatch.setattr(RequestRedirect, "code", code)
     app.debug = True
 
     @app.route("/foo/", methods=["GET", "POST"])
@@ -1749,6 +1772,21 @@ def test_routing_redirect_debugging(app, client):
     with client:
         rv = client.post("/foo", data={}, follow_redirects=True)
         assert rv.data == b"success"
+
+
+@pytest.mark.parametrize("code", [307, 308])
+def test_routing_redirect_debugging_preserving_method(monkeypatch, app, client, code):
+    monkeypatch.setattr(RequestRedirect, "code", code)
+    app.debug = True
+
+    @app.route("/user/", methods=["GET", "POST"])
+    def user():
+        return flask.request.form["status"]
+
+    rv = client.post("/user", data={"status": "success"})
+    assert rv.status_code == code
+    rv = client.post("/user", data={"status": "success"}, follow_redirects=True)
+    assert rv.data == b"success"
 
 
 def test_route_decorator_custom_endpoint(app, client):

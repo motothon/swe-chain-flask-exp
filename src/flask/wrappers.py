@@ -144,11 +144,17 @@ class Response(ResponseBase):
     .. versionchanged:: 1.0
 
         Added :attr:`max_cookie_size`.
+
+    .. versionchanged:: 2.1
+        :attr:`autocorrect_location_header` is ``False``, a relative
+        ``Location`` header is not made absolute.
     """
 
     default_mimetype = "text/html"
 
     json_module = json
+
+    autocorrect_location_header = False
 
     @property
     def max_cookie_size(self) -> int:  # type: ignore

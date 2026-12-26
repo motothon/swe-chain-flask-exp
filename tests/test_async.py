@@ -1,5 +1,4 @@
 import asyncio
-import sys
 
 import pytest
 
@@ -56,7 +55,6 @@ def _async_app():
     return app
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 @pytest.mark.parametrize("path", ["/", "/home", "/bp/"])
 def test_async_route(path, async_app):
     test_client = async_app.test_client()
@@ -66,7 +64,6 @@ def test_async_route(path, async_app):
     assert b"POST" in response.get_data()
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 @pytest.mark.parametrize("path", ["/error", "/bp/error"])
 def test_async_error_handler(path, async_app):
     test_client = async_app.test_client()
@@ -74,7 +71,6 @@ def test_async_error_handler(path, async_app):
     assert response.status_code == 412
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 def test_async_before_after_request():
     app_first_called = False
     app_before_called = False
@@ -133,14 +129,6 @@ def test_async_before_after_request():
     assert bp_after_called
 
 
-@pytest.mark.skipif(sys.version_info >= (3, 7), reason="should only raise Python < 3.7")
-def test_async_runtime_error():
-    app = Flask(__name__)
-    with pytest.raises(RuntimeError):
-        app.async_to_sync(None)
-
-
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 def test_async_view():
     from flask.views import View
 
@@ -159,7 +147,6 @@ def test_async_view():
     assert client.post("/").data == b"POST"
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 def test_async_method_view():
     from flask.views import MethodView
 
@@ -183,3 +170,19 @@ def test_async_method_view():
     assert client.post("/").data == b"POST"
     assert client.put("/").data == b"PUT"
     assert client.delete("/").status_code == 405
+
+
+def test_async_rejects_werkzeug_fallback_context_var(monkeypatch):
+    import flask.app
+
+    class FallbackContextVar:
+        pass
+
+    FallbackContextVar.__module__ = "werkzeug.local"
+    monkeypatch.setattr(flask.app, "ContextVar", FallbackContextVar)
+
+    async def view():
+        return "ok"
+
+    with pytest.raises(RuntimeError, match="Greenlet"):
+        Flask(__name__).async_to_sync(view)
