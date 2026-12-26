@@ -768,9 +768,11 @@ def test_app_request_processing(app, client):
     bp = flask.Blueprint("bp", __name__)
     evts = []
 
-    @bp.before_app_first_request
-    def before_first_request():
-        evts.append("first")
+    with pytest.deprecated_call():
+
+        @bp.before_app_first_request
+        def before_first_request():
+            evts.append("first")
 
     @bp.before_app_request
     def before_app():
@@ -1267,3 +1269,39 @@ def test_nested_callback_order(app, client):
         url = flask.url_for("parent.child.index")
         assert url == "http://localhost/parent/child/child"
         assert flask.render_template_string("{{ owner }}") == "app"
+
+
+def test_blueprint_setup_after_registration_warns(app, client):
+    bp = flask.Blueprint("late", __name__)
+
+    @bp.route("/")
+    def index():
+        return "index"
+
+    app.register_blueprint(bp)
+
+    with pytest.warns(UserWarning, match="setup method 'route'"):
+
+        @bp.route("/late")
+        def late():
+            return "late"
+
+    with pytest.warns(UserWarning, match="setup method 'before_app_request'"):
+        bp.before_app_request(lambda: None)
+
+    # The late changes are not applied to the app it was registered on.
+    assert client.get("/").data == b"index"
+    assert client.get("/late").status_code == 404
+
+
+def test_blueprint_setup_before_registration_does_not_warn(app, client):
+    bp = flask.Blueprint("early", __name__)
+
+    @bp.route("/")
+    def index():
+        return "early"
+
+    bp.record_once(lambda state: state.app.config.update(EARLY=True))
+    app.register_blueprint(bp)
+    assert app.config["EARLY"]
+    assert client.get("/").data == b"early"

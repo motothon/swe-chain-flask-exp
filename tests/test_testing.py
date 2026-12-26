@@ -7,6 +7,7 @@ import werkzeug
 import flask
 from flask import appcontext_popped
 from flask.cli import ScriptInfo
+from flask.globals import request_ctx
 from flask.json import jsonify
 from flask.testing import EnvironBuilder
 from flask.testing import FlaskCliRunner
@@ -165,7 +166,7 @@ def test_path_is_url(app):
 
 def test_environbuilder_json_dumps(app):
     """EnvironBuilder.json_dumps() takes settings from the app."""
-    app.config["JSON_AS_ASCII"] = False
+    app.json.ensure_ascii = False
     eb = EnvironBuilder(app, json="\u20ac")
     assert eb.input_stream.read().decode("utf8") == '"\u20ac"'
 
@@ -318,17 +319,17 @@ def test_test_client_calls_teardown_handlers(app, client):
     with client:
         assert called == []
         client.get("/")
-        assert called == []
-    assert called == [None]
+        assert called == [None]
+    assert called == [None, None]
 
     del called[:]
     with client:
         assert called == []
         client.get("/")
-        assert called == []
-        client.get("/")
         assert called == [None]
-    assert called == [None, None]
+        client.get("/")
+        assert called == [None, None, None]
+    assert called == [None, None, None, None]
 
 
 def test_full_url_request(app, client):
@@ -475,4 +476,103 @@ def test_client_pop_all_preserved(app, req_ctx, client):
         client.get("/")
 
     # only req_ctx fixture should still be pushed
-    assert flask._request_ctx_stack.top is req_ctx
+    assert request_ctx._get_current_object() is req_ctx
+
+
+def test_client_preserves_request_data(app, client):
+    @app.route("/")
+    def index():
+        flask.g.value = flask.request.args["v"]
+        return ""
+
+    with client:
+        client.get("/?v=1")
+        assert flask.request.args["v"] == "1"
+        assert flask.g.value == "1"
+
+        # A new request replaces the preserved context.
+        client.get("/?v=2")
+        assert flask.request.args["v"] == "2"
+        assert flask.g.value == "2"
+
+    assert not flask.request
+    assert not flask.current_app
+
+
+def test_client_without_with_does_not_preserve(app, client):
+    @app.route("/")
+    def index():
+        return ""
+
+    client.get("/")
+    assert not flask.request
+
+
+def test_wsgi_app_calls_debugger_preserve_hook(app):
+    preserved = []
+
+    @app.route("/")
+    def index():
+        return ""
+
+    environ = EnvironBuilder(app, "/?a=b").get_environ()
+    environ["werkzeug.debug.preserve_context"] = preserved.append
+    app.wsgi_app(environ, lambda *args: None)
+
+    app_ctx, req_ctx = preserved
+    assert app_ctx.app is app
+    assert req_ctx.request.args["a"] == "b"
+    assert not flask.request
+
+    # The preserved context can be pushed again to inspect the request.
+    with app_ctx, req_ctx:
+        assert flask.request.args["a"] == "b"
+
+
+def test_stream_with_context_cleanup_on_close(app, client):
+    calls = []
+
+    @app.teardown_request
+    def teardown(exc):
+        calls.append("teardown")
+
+    @app.route("/")
+    def index():
+        @flask.stream_with_context
+        def gen():
+            yield flask.request.args["a"]
+            yield "!"
+
+        return gen()
+
+    rv = client.get("/?a=b", buffered=False)
+    assert calls == []
+    assert next(iter(rv.response)) == b"b"
+    rv.close()
+    assert calls == ["teardown"]
+    assert not flask.request
+
+
+def test_stream_with_context_separate_from_client_preserve(app, client):
+    calls = []
+
+    @app.teardown_request
+    def teardown(exc):
+        calls.append(flask.request.args.get("a"))
+
+    @app.route("/")
+    def index():
+        return flask.stream_with_context(iter(["x"]))
+
+    with client:
+        rv = client.get("/?a=1", buffered=False)
+        assert flask.request.args["a"] == "1"
+
+    # Leaving the client block does not end the stream's own context.
+    assert calls == []
+    assert flask.request.args["a"] == "1"
+
+    # Consuming the stream cleans it up.
+    assert rv.get_data() == b"x"
+    assert calls == ["1"]
+    assert not flask.request

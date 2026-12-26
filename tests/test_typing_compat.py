@@ -145,7 +145,9 @@ def test_send_file_hints():
     hints = _hints(flask.send_file)
     assert {os.PathLike, str, t.BinaryIO} <= _union_args(hints["path_or_file"])
     assert type(None) in _union_args(hints["download_name"])
-    assert type(None) in _union_args(hints["attachment_filename"])
+    assert "attachment_filename" not in hints
+    assert "cache_timeout" not in hints
+    assert "add_etags" not in hints
     assert type(None) in _union_args(hints["mimetype"])
     assert {int, float, type(None)} <= _union_args(hints["last_modified"])
     max_age = _union_args(hints["max_age"])
@@ -157,7 +159,7 @@ def test_send_from_directory_hints():
     hints = _hints(flask.send_from_directory)
     assert {os.PathLike, str} <= _union_args(hints["directory"])
     assert {os.PathLike, str} <= _union_args(hints["path"])
-    assert type(None) in _union_args(hints["filename"])
+    assert "filename" not in hints
 
 
 def test_get_send_file_max_age_accepts_none():
@@ -258,10 +260,10 @@ def test_error_handler_registration_behavior_unchanged(app, client):
     def index():
         raise Custom()
 
-    assert client.get("/").status_code == 400
-
     with pytest.raises(KeyError, match="not a recognized HTTP error code"):
         app.register_error_handler(999, handle)
+
+    assert client.get("/").status_code == 400
 
 
 @pytest.mark.parametrize("owner", [flask.Flask, flask.Blueprint, Scaffold])
@@ -399,3 +401,35 @@ def test_after_this_request_preserves_type(app, client):
 @pytest.mark.parametrize("owner", [Scaffold, flask.Flask, flask.Blueprint])
 def test_add_url_rule_typed_as_returning_none(owner):
     assert _hints(owner.add_url_rule)["return"] is type(None)
+
+
+def test_response_value_allows_typed_dict_list_and_iterators(app, client):
+    from flask.typing import ResponseValue
+
+    args = set(t.get_args(ResponseValue))
+    assert {
+        str,
+        bytes,
+        t.List[t.Any],
+        t.Mapping[str, t.Any],
+        t.Iterator[str],
+        t.Iterator[bytes],
+    } <= args
+
+    if sys.version_info >= (3, 8):
+
+        class User(t.TypedDict):
+            name: str
+
+        @app.route("/")
+        def index() -> User:
+            return User(name="flask")
+
+        assert client.get("/").json == {"name": "flask"}
+
+
+def test_werkzeug_requirement_floor():
+    setup_py = os.path.join(os.path.dirname(__file__), os.pardir, "setup.py")
+
+    with open(setup_py, encoding="utf-8") as f:
+        assert '"Werkzeug>=2.2.0"' in f.read()

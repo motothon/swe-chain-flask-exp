@@ -388,12 +388,18 @@ def test_templates_auto_reload_debug_run(app, monkeypatch):
     monkeypatch.setattr(werkzeug.serving, "run_simple", run_simple_mock)
 
     app.run()
-    assert not app.templates_auto_reload
+    assert app.config["TEMPLATES_AUTO_RELOAD"] is None
     assert not app.jinja_env.auto_reload
 
     app.run(debug=True)
-    assert app.templates_auto_reload
     assert app.jinja_env.auto_reload
+
+
+def test_debug_does_not_override_templates_auto_reload(app):
+    app.config["TEMPLATES_AUTO_RELOAD"] = False
+    app.jinja_env  # create the environment with the configured value
+    app.debug = True
+    assert app.jinja_env.auto_reload is False
 
 
 def test_template_loader_debugging(test_apps, monkeypatch):
@@ -450,3 +456,65 @@ def test_custom_jinja_env():
 def test_render_outside_app_context_explains(render, arg):
     with pytest.raises(RuntimeError, match="application context"):
         render(arg)
+
+
+def test_stream_template(app, client):
+    @app.route("/")
+    def index():
+        return flask.stream_template("simple_template.html", whiskey=42)
+
+    rv = client.get("/")
+    assert rv.is_streamed
+    assert rv.mimetype == "text/html"
+    assert rv.data == b"<h1>42</h1>"
+
+    with app.app_context():
+        assert flask.render_template("simple_template.html", whiskey=42) == "<h1>42</h1>"
+
+
+def test_stream_template_string_keeps_request(app, client):
+    calls = []
+
+    @app.teardown_request
+    def teardown(exc):
+        calls.append("teardown")
+
+    @app.route("/")
+    def index():
+        return flask.stream_template_string(
+            "{{ value }}|{{ g.name }}|{{ request.args.a }}|{{ session.get('s') }}",
+            value="v",
+        )
+
+    @app.before_request
+    def set_g():
+        flask.g.name = "g"
+        flask.session["s"] = "sv"
+
+    rv = client.get("/?a=b", buffered=False)
+    assert calls == []
+    assert rv.get_data() == b"v|g|b|sv"
+    assert calls == ["teardown"]
+
+
+def test_stream_template_signals_and_context(app):
+    recorded = []
+
+    def record(sender, template, context):
+        recorded.append(context["value"])
+
+    flask.template_rendered.connect(record, app)
+
+    try:
+        with app.app_context():
+            # No request: a plain generator is returned.
+            rv = flask.stream_template_string("{{ value }}", value=1)
+            assert recorded == []
+            assert "".join(rv) == "1"
+            assert recorded == [1]
+    finally:
+        flask.template_rendered.disconnect(record, app)
+
+
+def test_render_template_unchanged(app, app_ctx):
+    assert flask.render_template_string("{{ 1 + 1 }}") == "2"

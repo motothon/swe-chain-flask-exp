@@ -7,6 +7,37 @@ from werkzeug.exceptions import NotFound
 import flask
 
 
+@pytest.mark.parametrize(
+    ("target", "error", "legacy", "message"),
+    [
+        (999, ValueError, KeyError, "'999' is not a recognized HTTP error code."),
+        (KeyError(), TypeError, ValueError, "KeyError() is an instance, not a class."),
+        (str, ValueError, AssertionError, "'str' is not a subclass of Exception."),
+    ],
+)
+def test_invalid_error_handler_targets(app, target, error, legacy, message):
+    # The new error type is raised, and the pre-2.2 type still catches it.
+    with pytest.raises(error) as exc_info:
+        app.register_error_handler(target, lambda e: "")
+
+    assert isinstance(exc_info.value, legacy)
+    assert str(exc_info.value).startswith(message)
+
+
+@pytest.mark.parametrize("target", [404, NotFound, KeyError])
+def test_valid_error_handler_targets(app, client, target):
+    app.register_error_handler(target, lambda e: ("handled", 418))
+
+    @app.route("/")
+    def index():
+        if target is KeyError:
+            raise KeyError()
+
+        raise NotFound()
+
+    assert client.get("/").status_code == 418
+
+
 def test_error_handler_no_match(app, client):
     class CustomException(Exception):
         pass
@@ -19,10 +50,20 @@ def test_error_handler_no_match(app, client):
         assert isinstance(e, CustomException)
         return "custom"
 
-    with pytest.raises(
-        AssertionError, match="Custom exceptions must be subclasses of Exception."
-    ):
+    with pytest.raises(TypeError) as exc_info:
+        app.register_error_handler(CustomException(), None)
+
+    assert "CustomException() is an instance, not a class." in str(exc_info.value)
+
+    with pytest.raises(ValueError) as exc_info:
+        app.register_error_handler(list, None)
+
+    assert "'list' is not a subclass of Exception." in str(exc_info.value)
+
+    with pytest.raises(ValueError) as exc_info:
         app.register_error_handler(UnacceptableCustomException, None)
+
+    assert "is not a subclass of Exception." in str(exc_info.value)
 
     @app.errorhandler(500)
     def handle_500(e):
