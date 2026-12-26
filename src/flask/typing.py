@@ -11,7 +11,8 @@ ResponseValue = t.Union[
     "Response",
     t.AnyStr,
     t.Dict[str, t.Any],  # any jsonify-able dict
-    t.Generator[t.AnyStr, None, None],
+    t.Iterator[str],
+    t.Iterator[bytes],
 ]
 StatusCode = int
 

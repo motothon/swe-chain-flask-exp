@@ -38,3 +38,30 @@ def test_context_available(app, client):
         return name
 
     assert client.get("/admin").data == b"admin"
+
+
+def test_session_available_in_converter(app, client):
+    from flask import session
+
+    class SessionConverter(BaseConverter):
+        def to_python(self, value):
+            if value == "me":
+                return session.get("user", "anonymous")
+
+            return value
+
+    app.url_map.converters["user"] = SessionConverter
+
+    @app.route("/login/<name>")
+    def login(name):
+        session["user"] = name
+        return ""
+
+    @app.route("/user/<user:name>")
+    def user(name):
+        return name
+
+    assert client.get("/user/me").data == b"anonymous"
+    client.get("/login/alice")
+    assert client.get("/user/me").data == b"alice"
+    assert client.get("/user/bob").data == b"bob"

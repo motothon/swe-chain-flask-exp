@@ -38,6 +38,29 @@ def test_config_from_file():
     common_object_test(app)
 
 
+def test_config_from_json_deprecated():
+    app = flask.Flask(__name__)
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+
+    with pytest.deprecated_call(match="from_file"):
+        assert app.config.from_json(os.path.join(current_dir, "static", "config.json"))
+
+    common_object_test(app)
+
+
+def test_config_from_json_missing():
+    app = flask.Flask(__name__)
+
+    with pytest.deprecated_call():
+        assert not app.config.from_json("missing.json", silent=True)
+
+    with pytest.deprecated_call():
+        with pytest.raises(IOError) as e:
+            app.config.from_json("missing.json")
+
+    assert "Unable to load configuration file" in e.value.strerror
+
+
 def test_config_from_mapping():
     app = flask.Flask(__name__)
     app.config.from_mapping({"SECRET_KEY": "config", "TEST_KEY": "foo"})

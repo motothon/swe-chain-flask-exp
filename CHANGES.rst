@@ -1,5 +1,45 @@
 .. currentmodule:: flask
 
+Version 2.0.1
+-------------
+
+Unreleased
+
+-   Re-add the ``filename`` parameter in ``send_from_directory``. The
+    ``filename`` parameter has been renamed to ``path``, the old name
+    is deprecated.
+-   Mark top-level names as exported so type checking understands
+    imports in user projects.
+-   Fix type annotation for ``g`` and inform type checkers that it is
+    a namespace object that has arbitrary attributes.
+-   Fix some types that weren't available in Python 3.6.0.
+-   Cleaner typing for decorators so that type information about the
+    decorated function is preserved.
+-   Fix type annotations for ``send_file`` and ``send_from_directory``.
+-   Improve typing for ``stream_with_context`` so it accepts standard
+    iterators of ``str`` or ``bytes``.
+-   Fix registering a blueprint twice with differing names.
+-   Fix nested blueprint ``url_prefix`` handling, including prefixes
+    set on the ``Blueprint`` instance.
+-   Blueprint names, endpoints, and view function names may not contain
+    dots. A ``ValueError`` is raised instead of an ``AssertionError``.
+-   ``Blueprint.add_url_rule`` accepts ``provide_automatic_options``.
+-   Nested blueprints are registered with their dotted name. This
+    allows different blueprints with the same name to be nested at
+    different locations.
+-   ``register_blueprint`` takes a ``name`` option to change the
+    (pre-dotted) name the blueprint is registered with. This allows the
+    same blueprint to be registered multiple times with unique names
+    for ``url_for``. Registering the same blueprint with the same name
+    multiple times is deprecated. Registering a blueprint on itself
+    raises a ``ValueError``.
+-   Add ``request.blueprints`` to get the registered names of the
+    current blueprint and its parents.
+-   The session is opened before URL matching, so the session is
+    available in custom URL converters.
+-   Re-add the deprecated ``Config.from_json``, which was accidentally
+    removed early.
+
 Version 2.0.0
 -------------
 
