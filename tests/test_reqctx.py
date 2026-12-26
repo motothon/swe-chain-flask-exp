@@ -1,6 +1,7 @@
 import pytest
 
 import flask
+from flask.globals import request_ctx
 from flask.sessions import SecureCookieSessionInterface
 from flask.sessions import SessionInterface
 
@@ -111,7 +112,7 @@ def test_context_binding(app):
         assert index() == "Hello World!"
     with app.test_request_context("/meh"):
         assert meh() == "http://localhost/meh"
-    assert flask._request_ctx_stack.top is None
+    assert not flask.request
 
 
 def test_context_test(app):
@@ -147,7 +148,7 @@ class TestGreenletContextCopying:
         @app.route("/")
         def index():
             flask.session["fizz"] = "buzz"
-            reqctx = flask._request_ctx_stack.top.copy()
+            reqctx = request_ctx.copy()
 
             def g():
                 assert not flask.request
@@ -318,3 +319,57 @@ def test_normal_environ_completes():
 
     response = app.test_client().get("/", headers={"host": "xn--on-0ia.com"})
     assert response.status_code == 200
+
+
+def test_copy_current_request_context_outside_request():
+    with pytest.raises(RuntimeError, match="'copy_current_request_context'"):
+        flask.copy_current_request_context(lambda: None)
+
+
+def test_after_this_request_outside_request():
+    with pytest.raises(RuntimeError, match="'after_this_request'"):
+        flask.after_this_request(lambda response: response)
+
+
+def test_copy_current_request_context_sync_and_async(app, client):
+    pytest.importorskip("asgiref")
+
+    @app.route("/")
+    def index():
+        flask.session["fizz"] = "buzz"
+
+        @flask.copy_current_request_context
+        def sync_helper():
+            return f"{flask.request.args['q']}-{flask.session['fizz']}"
+
+        @flask.copy_current_request_context
+        async def async_helper():
+            return f"{flask.request.args['q']}-{flask.session['fizz']}"
+
+        return f"{sync_helper()}|{async_helper()}"
+
+    assert client.get("/?q=x").data == b"x-buzz|x-buzz"
+
+
+def test_request_context_g_removed(app):
+    with app.test_request_context() as ctx:
+        flask.g.value = 42
+        assert not hasattr(ctx, "g")
+        assert flask.g.value == 42
+
+
+def test_context_stacks_deprecated(app):
+    with app.test_request_context() as ctx:
+        with pytest.deprecated_call():
+            assert flask._request_ctx_stack.top is ctx
+
+        with pytest.deprecated_call():
+            assert flask._app_ctx_stack.top.app is app
+
+        with pytest.deprecated_call():
+            from flask.globals import _app_ctx_stack
+
+        assert request_ctx._get_current_object() is ctx
+
+    with pytest.deprecated_call():
+        assert _app_ctx_stack.top is None

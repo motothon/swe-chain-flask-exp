@@ -1,5 +1,4 @@
 import asyncio
-import sys
 
 import pytest
 
@@ -56,7 +55,6 @@ def _async_app():
     return app
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 @pytest.mark.parametrize("path", ["/", "/home", "/bp/"])
 def test_async_route(path, async_app):
     test_client = async_app.test_client()
@@ -66,7 +64,6 @@ def test_async_route(path, async_app):
     assert b"POST" in response.get_data()
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 @pytest.mark.parametrize("path", ["/error", "/bp/error"])
 def test_async_error_handler(path, async_app):
     test_client = async_app.test_client()
@@ -74,9 +71,7 @@ def test_async_error_handler(path, async_app):
     assert response.status_code == 412
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 def test_async_before_after_request():
-    app_first_called = False
     app_before_called = False
     app_after_called = False
     bp_before_called = False
@@ -87,11 +82,6 @@ def test_async_before_after_request():
     @app.route("/")
     def index():
         return ""
-
-    @app.before_first_request
-    async def before_first():
-        nonlocal app_first_called
-        app_first_called = True
 
     @app.before_request
     async def before():
@@ -125,7 +115,6 @@ def test_async_before_after_request():
 
     test_client = app.test_client()
     test_client.get("/")
-    assert app_first_called
     assert app_before_called
     assert app_after_called
     test_client.get("/bp/")
@@ -133,8 +122,60 @@ def test_async_before_after_request():
     assert bp_after_called
 
 
-@pytest.mark.skipif(sys.version_info >= (3, 7), reason="should only raise Python < 3.7")
-def test_async_runtime_error():
+def test_async_view():
+    from flask.views import View
+
     app = Flask(__name__)
-    with pytest.raises(RuntimeError):
-        app.async_to_sync(None)
+
+    class AsyncView(View):
+        methods = ["GET", "POST"]
+
+        async def dispatch_request(self):
+            await asyncio.sleep(0)
+            return request.method
+
+    app.add_url_rule("/", view_func=AsyncView.as_view("index"))
+    client = app.test_client()
+    assert client.get("/").data == b"GET"
+    assert client.post("/").data == b"POST"
+
+
+def test_async_method_view():
+    from flask.views import MethodView
+
+    app = Flask(__name__)
+
+    class AsyncMethodView(MethodView):
+        async def get(self):
+            await asyncio.sleep(0)
+            return "GET"
+
+        async def post(self):
+            return "POST"
+
+        def put(self):
+            return "PUT"
+
+    app.add_url_rule("/", view_func=AsyncMethodView.as_view("index"))
+    client = app.test_client()
+    assert client.get("/").data == b"GET"
+    assert client.head("/").status_code == 200
+    assert client.post("/").data == b"POST"
+    assert client.put("/").data == b"PUT"
+    assert client.delete("/").status_code == 405
+
+
+def test_async_rejects_werkzeug_fallback_context_var(monkeypatch):
+    import flask.app
+
+    class FallbackContextVar:
+        pass
+
+    FallbackContextVar.__module__ = "werkzeug.local"
+    monkeypatch.setattr(flask.app, "ContextVar", FallbackContextVar)
+
+    async def view():
+        return "ok"
+
+    with pytest.raises(RuntimeError, match="Greenlet"):
+        Flask(__name__).async_to_sync(view)

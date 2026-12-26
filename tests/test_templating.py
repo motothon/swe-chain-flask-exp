@@ -1,8 +1,11 @@
 import logging
 
+import jinja2
 import pytest
 import werkzeug.serving
 from jinja2 import TemplateNotFound
+
+from markupsafe import Markup
 
 import flask
 
@@ -64,7 +67,7 @@ def test_escaping(app, client):
     @app.route("/")
     def index():
         return flask.render_template(
-            "escaping_template.html", text=text, html=flask.Markup(text)
+            "escaping_template.html", text=text, html=Markup(text)
         )
 
     lines = client.get("/").data.splitlines()
@@ -84,7 +87,7 @@ def test_no_escaping(app, client):
     @app.route("/")
     def index():
         return flask.render_template(
-            "non_escaping_template.txt", text=text, html=flask.Markup(text)
+            "non_escaping_template.txt", text=text, html=Markup(text)
         )
 
     lines = client.get("/").data.splitlines()
@@ -388,12 +391,18 @@ def test_templates_auto_reload_debug_run(app, monkeypatch):
     monkeypatch.setattr(werkzeug.serving, "run_simple", run_simple_mock)
 
     app.run()
-    assert not app.templates_auto_reload
+    assert app.config["TEMPLATES_AUTO_RELOAD"] is None
     assert not app.jinja_env.auto_reload
 
     app.run(debug=True)
-    assert app.templates_auto_reload
     assert app.jinja_env.auto_reload
+
+
+def test_debug_does_not_override_templates_auto_reload(app):
+    app.config["TEMPLATES_AUTO_RELOAD"] = False
+    app.jinja_env  # create the environment with the configured value
+    app.debug = True
+    assert app.jinja_env.auto_reload is False
 
 
 def test_template_loader_debugging(test_apps, monkeypatch):
@@ -441,3 +450,111 @@ def test_custom_jinja_env():
 
     app = CustomFlask(__name__)
     assert isinstance(app.jinja_env, CustomEnvironment)
+
+
+@pytest.mark.parametrize(
+    "render, arg",
+    [(flask.render_template, "template_test.html"), (flask.render_template_string, "x")],
+)
+def test_render_outside_app_context_explains(render, arg):
+    with pytest.raises(RuntimeError, match="application context"):
+        render(arg)
+
+
+def test_stream_template(app, client):
+    @app.route("/")
+    def index():
+        return flask.stream_template("simple_template.html", whiskey=42)
+
+    rv = client.get("/")
+    assert rv.is_streamed
+    assert rv.mimetype == "text/html"
+    assert rv.data == b"<h1>42</h1>"
+
+    with app.app_context():
+        assert flask.render_template("simple_template.html", whiskey=42) == "<h1>42</h1>"
+
+
+def test_stream_template_string_keeps_request(app, client):
+    calls = []
+
+    @app.teardown_request
+    def teardown(exc):
+        calls.append("teardown")
+
+    @app.route("/")
+    def index():
+        return flask.stream_template_string(
+            "{{ value }}|{{ g.name }}|{{ request.args.a }}|{{ session.get('s') }}",
+            value="v",
+        )
+
+    @app.before_request
+    def set_g():
+        flask.g.name = "g"
+        flask.session["s"] = "sv"
+
+    rv = client.get("/?a=b", buffered=False)
+    assert calls == []
+    assert rv.get_data() == b"v|g|b|sv"
+    assert calls == ["teardown"]
+
+
+def test_stream_template_signals_and_context(app):
+    recorded = []
+
+    def record(sender, template, context):
+        recorded.append(context["value"])
+
+    flask.template_rendered.connect(record, app)
+
+    try:
+        with app.app_context():
+            # No request: a plain generator is returned.
+            rv = flask.stream_template_string("{{ value }}", value=1)
+            assert recorded == []
+            assert "".join(rv) == "1"
+            assert recorded == [1]
+    finally:
+        flask.template_rendered.disconnect(record, app)
+
+
+def test_render_template_unchanged(app, app_ctx):
+    assert flask.render_template_string("{{ 1 + 1 }}") == "2"
+
+
+@pytest.mark.parametrize(
+    ("name", "escaped"),
+    [
+        ("image.svg", True),
+        ("page.html", True),
+        ("page.htm", True),
+        ("feed.xml", True),
+        ("page.xhtml", True),
+        ("mail.txt", False),
+    ],
+)
+def test_autoescape_by_extension(app, req_ctx, name, escaped):
+    app.jinja_loader = jinja2.DictLoader({name: "{{ value }}"})
+    rv = flask.render_template(name, value="<b>&</b>")
+    assert rv == ("&lt;b&gt;&amp;&lt;/b&gt;" if escaped else "<b>&</b>")
+
+
+def test_template_folder_pathlib(tmp_path):
+    from pathlib import Path
+
+    root = tmp_path / "pkg"
+    (root / "views").mkdir(parents=True)
+    (root / "views" / "hello.svg").write_text("<svg>{{ v }}</svg>")
+    (root / "bp_views").mkdir()
+    (root / "bp_views" / "bp.html").write_text("bp {{ v }}")
+
+    app = flask.Flask(__name__, root_path=str(root), template_folder=Path("views"))
+    bp = flask.Blueprint(
+        "bp", __name__, root_path=str(root), template_folder=Path("bp_views")
+    )
+    app.register_blueprint(bp)
+
+    with app.test_request_context():
+        assert flask.render_template("hello.svg", v="<x>") == "<svg>&lt;x&gt;</svg>"
+        assert flask.render_template("bp.html", v="<x>") == "bp &lt;x&gt;"

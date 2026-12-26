@@ -8,6 +8,7 @@ from _pytest import monkeypatch
 
 import flask
 from flask import Flask as _Flask
+from flask.globals import request_ctx
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -91,38 +92,21 @@ def leak_detector():
     # make sure we're not leaking a request context since we are
     # testing flask internally in debug mode in a few cases
     leaks = []
-    while flask._request_ctx_stack.top is not None:
-        leaks.append(flask._request_ctx_stack.pop())
+    while request_ctx:
+        leaks.append(request_ctx._get_current_object())
+        request_ctx.pop()
+
     assert leaks == []
 
 
-@pytest.fixture(params=(True, False))
-def limit_loader(request, monkeypatch):
-    """Patch pkgutil.get_loader to give loader without get_filename or archive.
-
-    This provides for tests where a system has custom loaders, e.g. Google App
-    Engine's HardenedModulesHook, which have neither the `get_filename` method
-    nor the `archive` attribute.
-
-    This fixture will run the testcase twice, once with and once without the
-    limitation/mock.
+@pytest.fixture(autouse=True)
+def no_legacy_pkgutil_loader(monkeypatch):
+    """Fail if Flask calls ``pkgutil.get_loader``, which is deprecated in
+    Python 3.12 and removed in 3.14.
     """
-    if not request.param:
-        return
-
-    class LimitedLoader:
-        def __init__(self, loader):
-            self.loader = loader
-
-        def __getattr__(self, name):
-            if name in {"archive", "get_filename"}:
-                raise AttributeError(f"Mocking a loader which does not have {name!r}.")
-            return getattr(self.loader, name)
-
-    old_get_loader = pkgutil.get_loader
 
     def get_loader(*args, **kwargs):
-        return LimitedLoader(old_get_loader(*args, **kwargs))
+        raise AssertionError("pkgutil.get_loader must not be used")
 
     monkeypatch.setattr(pkgutil, "get_loader", get_loader)
 

@@ -1,3 +1,7 @@
+import warnings
+
+from importlib import metadata
+
 import click
 import pytest
 import werkzeug
@@ -5,14 +9,11 @@ import werkzeug
 import flask
 from flask import appcontext_popped
 from flask.cli import ScriptInfo
+from flask.globals import request_ctx
 from flask.json import jsonify
 from flask.testing import EnvironBuilder
 from flask.testing import FlaskCliRunner
-
-try:
-    import blinker
-except ImportError:
-    blinker = None
+from flask.testing import FlaskClient
 
 
 def test_environ_defaults_from_config(app, client):
@@ -50,7 +51,7 @@ def test_environ_base_default(app, client, app_ctx):
 
     rv = client.get("/")
     assert rv.data == b"127.0.0.1"
-    assert flask.g.user_agent == f"werkzeug/{werkzeug.__version__}"
+    assert flask.g.user_agent == f"werkzeug/{metadata.version('werkzeug')}"
 
 
 def test_environ_base_modified(app, client, app_ctx):
@@ -70,6 +71,57 @@ def test_environ_base_modified(app, client, app_ctx):
     rv = client.get("/")
     assert rv.data == b"0.0.0.1"
     assert flask.g.user_agent == "Bar"
+
+
+def test_client_open_as_tuple_removed(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    with pytest.raises(TypeError):
+        client.get("/", as_tuple=True)
+
+
+def test_custom_client_open_follows_redirects(app):
+    class CustomClient(FlaskClient):
+        def open(self, *args, **kwargs):
+            kwargs.setdefault("headers", {"X-Custom": "yes"})
+            return super().open(*args, **kwargs)
+
+    app.test_client_class = CustomClient
+
+    @app.route("/")
+    def index():
+        return flask.redirect("/target")
+
+    @app.route("/target")
+    def target():
+        return flask.request.environ.get("HTTP_X_CUSTOM", "missing")
+
+    client = app.test_client()
+    client.environ_base["HTTP_USER_AGENT"] = "Custom"
+    rv = client.get("/", follow_redirects=True)
+    assert rv.data == b"yes"
+    assert rv.request.path == "/target"
+    assert rv.request.environ["HTTP_USER_AGENT"] == "Custom"
+    assert [r.status_code for r in rv.history] == [302]
+
+
+def test_client_open_request_environ(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    client.environ_base["REMOTE_ADDR"] = "0.0.0.3"
+    client.environ_base["HTTP_USER_AGENT"] = "Baz"
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rv = client.get("/")
+
+    assert rv.data == b"ok"
+    assert rv.request.environ["REMOTE_ADDR"] == "0.0.0.3"
+    assert rv.request.environ["HTTP_USER_AGENT"] == "Baz"
 
 
 def test_client_open_environ(app, client, request):
@@ -111,7 +163,7 @@ def test_path_is_url(app):
 
 def test_environbuilder_json_dumps(app):
     """EnvironBuilder.json_dumps() takes settings from the app."""
-    app.config["JSON_AS_ASCII"] = False
+    app.json.ensure_ascii = False
     eb = EnvironBuilder(app, json="\u20ac")
     assert eb.input_stream.read().decode("utf8") == '"\u20ac"'
 
@@ -206,10 +258,28 @@ def test_session_transactions_keep_context(app, client, req_ctx):
 
 def test_session_transaction_needs_cookies(app):
     c = app.test_client(use_cookies=False)
-    with pytest.raises(RuntimeError) as e:
+    with pytest.raises(TypeError, match="cookies"):
         with c.session_transaction():
             pass
-    assert "cookies" in str(e.value)
+
+
+def test_session_transaction_reads_session_set_by_app(app, client):
+    @app.route("/set")
+    def set_session():
+        flask.session["from_app"] = "yes"
+        return ""
+
+    @app.route("/get")
+    def get_session():
+        return flask.session.get("from_test", "missing")
+
+    client.get("/set")
+
+    with client.session_transaction() as sess:
+        assert sess["from_app"] == "yes"
+        sess["from_test"] = "ok"
+
+    assert client.get("/get").data == b"ok"
 
 
 def test_test_client_context_binding(app, client):
@@ -264,17 +334,17 @@ def test_test_client_calls_teardown_handlers(app, client):
     with client:
         assert called == []
         client.get("/")
-        assert called == []
-    assert called == [None]
+        assert called == [None]
+    assert called == [None, None]
 
     del called[:]
     with client:
         assert called == []
         client.get("/")
-        assert called == []
-        client.get("/")
         assert called == [None]
-    assert called == [None, None]
+        client.get("/")
+        assert called == [None, None, None]
+    assert called == [None, None, None, None]
 
 
 def test_full_url_request(app, client):
@@ -287,6 +357,15 @@ def test_full_url_request(app, client):
         assert rv.status_code == 200
         assert "gin" in flask.request.form
         assert "vodka" in flask.request.args
+
+
+def test_full_url_request_keeps_scheme_port_and_query(app, client):
+    @app.route("/a/b")
+    def index():
+        return flask.request.url
+
+    rv = client.get("https://example.com:8080/a/b?x=1&y=%20z")
+    assert rv.data == b"https://example.com:8080/a/b?x=1&y=%20z"
 
 
 def test_json_request_and_response(app, client):
@@ -308,7 +387,6 @@ def test_json_request_and_response(app, client):
         assert rv.get_json() == json_data
 
 
-@pytest.mark.skipif(blinker is None, reason="blinker is not installed")
 def test_client_json_no_app_context(app, client):
     @app.route("/hello", methods=["POST"])
     def hello():
@@ -421,4 +499,186 @@ def test_client_pop_all_preserved(app, req_ctx, client):
         client.get("/")
 
     # only req_ctx fixture should still be pushed
-    assert flask._request_ctx_stack.top is req_ctx
+    assert request_ctx._get_current_object() is req_ctx
+
+
+def test_client_preserves_request_data(app, client):
+    @app.route("/")
+    def index():
+        flask.g.value = flask.request.args["v"]
+        return ""
+
+    with client:
+        client.get("/?v=1")
+        assert flask.request.args["v"] == "1"
+        assert flask.g.value == "1"
+
+        # A new request replaces the preserved context.
+        client.get("/?v=2")
+        assert flask.request.args["v"] == "2"
+        assert flask.g.value == "2"
+
+    assert not flask.request
+    assert not flask.current_app
+
+
+def test_client_without_with_does_not_preserve(app, client):
+    @app.route("/")
+    def index():
+        return ""
+
+    client.get("/")
+    assert not flask.request
+
+
+def test_wsgi_app_calls_debugger_preserve_hook(app):
+    preserved = []
+
+    @app.route("/")
+    def index():
+        return ""
+
+    environ = EnvironBuilder(app, "/?a=b").get_environ()
+    environ["werkzeug.debug.preserve_context"] = preserved.append
+    app.wsgi_app(environ, lambda *args: None)
+
+    app_ctx, req_ctx = preserved
+    assert app_ctx.app is app
+    assert req_ctx.request.args["a"] == "b"
+    assert not flask.request
+
+    # The preserved context can be pushed again to inspect the request.
+    with app_ctx, req_ctx:
+        assert flask.request.args["a"] == "b"
+
+
+def test_stream_with_context_cleanup_on_close(app, client):
+    calls = []
+
+    @app.teardown_request
+    def teardown(exc):
+        calls.append("teardown")
+
+    @app.route("/")
+    def index():
+        @flask.stream_with_context
+        def gen():
+            yield flask.request.args["a"]
+            yield "!"
+
+        return gen()
+
+    rv = client.get("/?a=b", buffered=False)
+    assert calls == []
+    assert next(iter(rv.response)) == b"b"
+    rv.close()
+    assert calls == ["teardown"]
+    assert not flask.request
+
+
+def test_stream_with_context_separate_from_client_preserve(app, client):
+    calls = []
+
+    @app.teardown_request
+    def teardown(exc):
+        calls.append(flask.request.args.get("a"))
+
+    @app.route("/")
+    def index():
+        return flask.stream_with_context(iter(["x"]))
+
+    with client:
+        rv = client.get("/?a=1", buffered=False)
+        assert flask.request.args["a"] == "1"
+
+    # Leaving the client block does not end the stream's own context.
+    assert calls == []
+    assert flask.request.args["a"] == "1"
+
+    # Consuming the stream cleans it up.
+    assert rv.get_data() == b"x"
+    assert calls == ["1"]
+    assert not flask.request
+
+
+class _Werkzeug23CookieClient(FlaskClient):
+    """Mimics the private cookie API of Werkzeug >= 2.3, without a cookie jar."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._cookies = {}
+
+    def _add_cookies_to_wsgi(self, environ):
+        if self._cookies:
+            environ["HTTP_COOKIE"] = "; ".join(
+                f"{k}={v}" for k, v in self._cookies.items()
+            )
+
+    def _store(self, headers):
+        for header in headers:
+            name, _, rest = header.partition("=")
+            self._cookies[name] = rest.partition(";")[0]
+
+
+class _Werkzeug233Client(_Werkzeug23CookieClient):
+    def _update_cookies_from_response(self, server_name, path, headers):
+        self._store(headers)
+
+
+def test_session_transaction_werkzeug_233_cookie_api(app):
+    app.test_client_class = _Werkzeug233Client
+    client = app.test_client()
+
+    @app.route("/")
+    def index():
+        return flask.session.get("value", "missing")
+
+    with client.session_transaction() as sess:
+        sess["value"] = "42"
+
+    assert client._cookies
+    with client.session_transaction() as sess:
+        assert sess["value"] == "42"
+
+
+def test_session_transaction_werkzeug_233_cookies_disabled(app):
+    app.test_client_class = _Werkzeug233Client
+    client = app.test_client()
+    client._cookies = None
+
+    with pytest.raises(TypeError, match="cookies"):
+        with client.session_transaction():
+            pass
+
+
+def test_response_cookie_sent_on_next_request(app, client):
+    @app.route("/set")
+    def set_cookie():
+        rv = flask.Response("set")
+        rv.set_cookie("flavor", "chocolate")
+        flask.session["user"] = "flask"
+        return rv
+
+    @app.route("/get")
+    def get_cookie():
+        return f"{flask.request.cookies.get('flavor')}|{flask.session.get('user')}"
+
+    client.get("/set")
+    assert client.get("/get").data == b"chocolate|flask"
+
+
+def test_default_user_agent_without_werkzeug_version_attr(app, monkeypatch):
+    monkeypatch.delattr(werkzeug, "__version__", raising=False)
+    client = app.test_client()
+    assert client.environ_base["HTTP_USER_AGENT"] == (
+        f"werkzeug/{metadata.version('werkzeug')}"
+    )
+
+
+def test_default_user_agent_without_metadata(app, monkeypatch):
+    def missing(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", missing)
+    client = app.test_client()
+    assert client.environ_base["HTTP_USER_AGENT"] == "werkzeug/unknown"

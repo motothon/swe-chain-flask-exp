@@ -1,5 +1,6 @@
 import typing as t
 
+from .globals import current_app
 from .globals import request
 from .typing import ResponseReturnValue
 
@@ -58,6 +59,18 @@ class View:
     #: .. versionadded:: 0.8
     decorators: t.List[t.Callable] = []
 
+    #: Create a new instance of this view class for every request by
+    #: default. If a view subclass sets this to ``False``, the same
+    #: instance is used for every request.
+    #:
+    #: A single instance is more efficient, especially if complex setup
+    #: is done during init. However, storing data on ``self`` is no
+    #: longer safe across requests, and :data:`~flask.g` should be used
+    #: instead.
+    #:
+    #: .. versionadded:: 2.2
+    init_every_request: t.ClassVar[bool] = True
+
     def dispatch_request(self) -> ResponseReturnValue:
         """Subclasses have to override this method to implement the
         actual view function code.  This method is called with all
@@ -76,11 +89,23 @@ class View:
 
         The arguments passed to :meth:`as_view` are forwarded to the
         constructor of the class.
+
+        .. versionchanged:: 2.2
+            If :attr:`init_every_request` is ``False``, the class is
+            instantiated once here and reused for every request.
         """
 
-        def view(*args: t.Any, **kwargs: t.Any) -> ResponseReturnValue:
-            self = view.view_class(*class_args, **class_kwargs)  # type: ignore
-            return self.dispatch_request(*args, **kwargs)
+        if cls.init_every_request:
+
+            def view(*args: t.Any, **kwargs: t.Any) -> ResponseReturnValue:
+                self = view.view_class(*class_args, **class_kwargs)  # type: ignore
+                return current_app.ensure_sync(self.dispatch_request)(*args, **kwargs)
+
+        else:
+            self = cls(*class_args, **class_kwargs)
+
+            def view(*args: t.Any, **kwargs: t.Any) -> ResponseReturnValue:
+                return current_app.ensure_sync(self.dispatch_request)(*args, **kwargs)
 
         if cls.decorators:
             view.__name__ = name
@@ -102,34 +127,7 @@ class View:
         return view
 
 
-class MethodViewType(type):
-    """Metaclass for :class:`MethodView` that determines what methods the view
-    defines.
-    """
-
-    def __init__(cls, name, bases, d):
-        super().__init__(name, bases, d)
-
-        if "methods" not in d:
-            methods = set()
-
-            for base in bases:
-                if getattr(base, "methods", None):
-                    methods.update(base.methods)
-
-            for key in http_method_funcs:
-                if hasattr(cls, key):
-                    methods.add(key.upper())
-
-            # If we have no method at all in there we don't want to add a
-            # method list. This is for instance the case for the base class
-            # or another subclass of a base method view that does not introduce
-            # new methods.
-            if methods:
-                cls.methods = methods
-
-
-class MethodView(View, metaclass=MethodViewType):
+class MethodView(View):
     """A class-based view that dispatches request methods to the corresponding
     class methods. For example, if you implement a ``get`` method, it will be
     used to handle ``GET`` requests. ::
@@ -143,7 +141,30 @@ class MethodView(View, metaclass=MethodViewType):
                 return 'OK'
 
         app.add_url_rule('/counter', view_func=CounterAPI.as_view('counter'))
+
+    .. versionchanged:: 2.2
+        The ``methods`` list is computed in ``__init_subclass__``
+        instead of by a metaclass.
     """
+
+    def __init_subclass__(cls, **kwargs: t.Any) -> None:
+        super().__init_subclass__(**kwargs)
+
+        if "methods" not in cls.__dict__:
+            methods = set()
+
+            for base in cls.__bases__:
+                if getattr(base, "methods", None):
+                    methods.update(base.methods)  # type: ignore[attr-defined]
+
+            for key in http_method_funcs:
+                if hasattr(cls, key):
+                    methods.add(key.upper())
+
+            # A subclass that introduces no methods, such as the base
+            # class itself, keeps no method list.
+            if methods:
+                cls.methods = methods
 
     def dispatch_request(self, *args: t.Any, **kwargs: t.Any) -> ResponseReturnValue:
         meth = getattr(self, request.method.lower(), None)
@@ -154,4 +175,4 @@ class MethodView(View, metaclass=MethodViewType):
             meth = getattr(self, "get", None)
 
         assert meth is not None, f"Unimplemented method {request.method!r}"
-        return meth(*args, **kwargs)
+        return current_app.ensure_sync(meth)(*args, **kwargs)

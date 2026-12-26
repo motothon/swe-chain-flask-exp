@@ -1,5 +1,6 @@
 import json
 import os
+import pathlib
 import textwrap
 from datetime import timedelta
 
@@ -25,6 +26,25 @@ def test_config_from_pyfile():
     common_object_test(app)
 
 
+def test_config_paths_accept_path_objects(tmp_path):
+    (tmp_path / "settings.py").write_text('TEST_KEY = "foo"\nSECRET_KEY = "config"\n')
+    (tmp_path / "settings.json").write_text('{"TEST_KEY": "foo", "SECRET_KEY": "config"}')
+
+    config = flask.Config(tmp_path)
+    assert config.from_pyfile(pathlib.Path("settings.py"))
+    assert config["TEST_KEY"] == "foo"
+
+    app = flask.Flask(__name__)
+    assert app.config.from_pyfile(tmp_path / "settings.py")
+    common_object_test(app)
+
+    app = flask.Flask(__name__)
+    assert app.config.from_file(tmp_path / "settings.json", json.load)
+    common_object_test(app)
+
+    assert not app.config.from_pyfile(tmp_path / "missing.py", silent=True)
+
+
 def test_config_from_object():
     app = flask.Flask(__name__)
     app.config.from_object(__name__)
@@ -36,6 +56,127 @@ def test_config_from_file():
     current_dir = os.path.dirname(os.path.abspath(__file__))
     app.config.from_file(os.path.join(current_dir, "static", "config.json"), json.load)
     common_object_test(app)
+
+
+def test_config_from_file_toml(tmp_path):
+    tomli = pytest.importorskip("tomli")
+    path = tmp_path / "config.toml"
+    path.write_text('TEST_KEY = "foo"\nSECRET_KEY = "config"\n', encoding="utf-8")
+    app = flask.Flask(__name__)
+    assert app.config.from_file(str(path), tomli.load, text=False)
+    common_object_test(app)
+
+
+def test_config_from_file_text_loader_gets_str(tmp_path):
+    path = tmp_path / "config.json"
+    path.write_text('{"TEST_KEY": "foo", "SECRET_KEY": "config"}')
+    received = []
+
+    def load(f):
+        data = f.read()
+        received.append(data)
+        return json.loads(data)
+
+    app = flask.Flask(__name__)
+    assert app.config.from_file(str(path), load)
+    assert isinstance(received[0], str)
+    common_object_test(app)
+
+
+def test_config_from_file_binary_missing_silent():
+    app = flask.Flask(__name__)
+    assert not app.config.from_file("missing.toml", load=json.load, silent=True, text=False)
+
+    with pytest.raises(IOError, match="Unable to load configuration file"):
+        app.config.from_file("missing.toml", load=json.load, text=False)
+
+
+def test_config_from_json_removed():
+    app = flask.Flask(__name__)
+    assert not hasattr(app.config, "from_json")
+
+
+def test_from_prefixed_env(monkeypatch):
+    monkeypatch.setenv("FLASK_STRING", "value")
+    monkeypatch.setenv("FLASK_BOOL", "true")
+    monkeypatch.setenv("FLASK_INT", "1")
+    monkeypatch.setenv("FLASK_FLOAT", "1.2")
+    monkeypatch.setenv("FLASK_LIST", "[1, 2]")
+    monkeypatch.setenv("FLASK_DICT", '{"k": "v"}')
+    monkeypatch.setenv("NOT_FLASK_OTHER", "other")
+
+    app = flask.Flask(__name__)
+    app.config["KEEP"] = "kept"
+    assert app.config.from_prefixed_env() is True
+
+    assert app.config["STRING"] == "value"
+    assert app.config["BOOL"] is True
+    assert app.config["INT"] == 1
+    assert app.config["FLOAT"] == 1.2
+    assert app.config["LIST"] == [1, 2]
+    assert app.config["DICT"] == {"k": "v"}
+    assert app.config["KEEP"] == "kept"
+    assert "OTHER" not in app.config
+    assert "FLASK_STRING" not in app.config
+
+
+def test_from_prefixed_env_custom_prefix_and_loads(monkeypatch):
+    monkeypatch.setenv("FLASK_A", "a")
+    monkeypatch.setenv("MYAPP_A", "b")
+    monkeypatch.setenv("MYAPP_N", "3")
+
+    app = flask.Flask(__name__)
+    app.config.from_prefixed_env("MYAPP", loads=lambda v: v * 2)
+    assert app.config["A"] == "bb"
+    assert app.config["N"] == "33"
+
+
+def test_from_prefixed_env_invalid_value_stays_string(monkeypatch):
+    monkeypatch.setenv("FLASK_BAD", "[1, 2")
+    monkeypatch.setenv("FLASK_RAISES", "x")
+
+    def loads(value):
+        if value == "x":
+            raise RuntimeError("not loadable")
+        return json.loads(value)
+
+    app = flask.Flask(__name__)
+    app.config.from_prefixed_env()
+    assert app.config["BAD"] == "[1, 2"
+
+    app.config.from_prefixed_env(loads=loads)
+    assert app.config["RAISES"] == "x"
+
+
+def test_from_prefixed_env_nested(monkeypatch):
+    monkeypatch.setenv("FLASK_EXIST__ok", "other")
+    monkeypatch.setenv("FLASK_EXIST__inner__ik", "2")
+    monkeypatch.setenv("FLASK_EXIST__new__more", '{"k": false}')
+    monkeypatch.setenv("FLASK_NEW__K", "v")
+
+    app = flask.Flask(__name__)
+    app.config["EXIST"] = {"ok": "value", "flag": True, "inner": {"ik": 1}}
+    app.config.from_prefixed_env()
+
+    if os.name == "nt":
+        # Windows uppercases environment variable names.
+        assert app.config["EXIST"] == {
+            "ok": "value",
+            "OK": "other",
+            "flag": True,
+            "inner": {"ik": 1},
+            "INNER": {"IK": 2},
+            "NEW": {"MORE": {"k": False}},
+        }
+    else:
+        assert app.config["EXIST"] == {
+            "ok": "other",
+            "flag": True,
+            "inner": {"ik": 2},
+            "new": {"more": {"k": False}},
+        }
+
+    assert app.config["NEW"] == {"K": "v"}
 
 
 def test_config_from_mapping():
@@ -142,9 +283,16 @@ def test_session_lifetime():
 def test_send_file_max_age():
     app = flask.Flask(__name__)
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600
-    assert app.send_file_max_age_default.seconds == 3600
+
+    with app.test_request_context():
+        assert app.get_send_file_max_age(None) == 3600
+
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = timedelta(hours=2)
-    assert app.send_file_max_age_default.seconds == 7200
+
+    with app.test_request_context():
+        assert app.get_send_file_max_age(None) == 7200
+        app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 60
+        assert app.get_send_file_max_age(None) == 60
 
 
 def test_get_namespace():

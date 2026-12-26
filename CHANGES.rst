@@ -1,5 +1,216 @@
 .. currentmodule:: flask
 
+Version 2.3.3
+-------------
+
+Released 2023-08-21
+
+-   Python 3.12 compatibility.
+-   Require Werkzeug >= 2.3.7.
+-   Use ``flit_core`` instead of ``setuptools`` as build backend.
+-   Refactor how an app's root and instance paths are determined, no longer
+    using ``pkgutil``.
+-   Config path arguments accept ``os.PathLike`` objects as well as strings.
+
+
+Version 2.3.2
+-------------
+
+Unreleased
+
+-   Set ``Vary: Cookie`` header when the session is accessed, modified, refreshed,
+    or cleared.
+-   Update Werkzeug requirement to >=2.3.3 to apply recent bug fixes.
+
+
+Version 2.2.5
+-------------
+
+Unreleased
+
+-   Update for compatibility with Werkzeug 2.3.3.
+-   Set ``Vary: Cookie`` header when the session is accessed, modified, or refreshed.
+
+
+Version 2.2.4
+-------------
+
+Unreleased
+
+-   Update for compatibility with Werkzeug 2.3.
+-   ``session_transaction`` raises a ``TypeError`` instead of a
+    ``RuntimeError`` when cookies are disabled on the test client.
+
+
+Version 2.1.2
+-------------
+
+Unreleased
+
+-   Fix type annotation for ``json.loads``, it accepts str or bytes.
+-   When using ``--cert`` and ``--key`` options with ``flask run``, the
+    order they are given does not matter.
+
+
+Version 2.1.1
+-------------
+
+Unreleased
+
+-   Set the minimum required version of importlib_metadata to 3.6.0,
+    which is required on Python < 3.10.
+
+
+Version 2.1.0
+-------------
+
+Unreleased
+
+-   Drop support for Python 3.6.
+-   Update Click dependency to >= 8.0.
+-   Remove previously deprecated code.
+
+    -   The CLI does not pass ``script_info`` to app factory functions.
+        A factory is called with no arguments unless arguments are
+        given in ``FLASK_APP``.
+    -   ``config.from_json`` is replaced by
+        ``config.from_file(name, load=json.load)``.
+    -   ``json`` functions no longer take an ``encoding`` parameter.
+    -   ``safe_join`` is removed, use ``werkzeug.utils.safe_join``
+        instead.
+    -   ``total_seconds`` is removed, use ``timedelta.total_seconds``
+        instead.
+    -   The same blueprint cannot be registered with the same name. Use
+        ``name=`` when registering to specify a unique name.
+    -   The test client's ``as_tuple`` parameter is removed. Use
+        ``response.request.environ`` instead.
+
+-   Some parameters in ``send_file`` and ``send_from_directory`` were
+    renamed in 2.0. The deprecation period for the old names is
+    extended to 2.2.
+-   ``RequestContext.g`` is deprecated. Use ``g`` directly or
+    ``AppContext.g`` instead.
+-   ``copy_current_request_context`` can decorate async functions.
+-   Use ``importlib.metadata`` instead of ``pkg_resources`` to load
+    CLI plugin commands, so plugins work without setuptools.
+-   ``Response.autocorrect_location_header`` is ``False`` by default,
+    and ``redirect`` uses the app's response class. The ``Location``
+    header is relative unless an absolute URL is given.
+-   Fix type annotation for ``errorhandler`` decorator. The handler can
+    annotate the specific exception it handles, and the same handler
+    can be registered for multiple exceptions.
+-   Fix type annotations for ``__exit__`` methods of context managers,
+    so they work with ``ExitStack``.
+-   Add an ``--exclude-patterns`` option to the ``flask run`` CLI
+    command to specify patterns of files the reloader will ignore.
+    Multiple patterns are separated by ``os.pathsep``.
+-   When using lazy loading (the default with the debugger), the Click
+    context from the ``flask run`` command remains available in the
+    loader thread.
+-   Deleting the session cookie uses the ``httponly`` flag.
+-   Add ``Config.from_prefixed_env()`` to load config values from
+    environment variables that start with ``FLASK_`` or another
+    prefix. Values are parsed as JSON when possible, and nested dict
+    keys are separated by ``__``.
+-   A custom ``FlaskClient`` subclass that overrides ``open`` to set
+    request defaults works with ``follow_redirects=True``.
+-   Don't raise ``FormDataRoutingRedirect`` in debug mode for a routing
+    redirect with code 307 or 308, which preserves the method and body.
+
+
+Version 2.0.3
+-------------
+
+Unreleased
+
+-   The test client's ``as_tuple`` parameter is deprecated and will be
+    removed in Werkzeug 2.1. It is now also deprecated in Flask, to be
+    removed in Flask 2.1, while remaining compatible with both in 2.0.x.
+    Use ``response.request.environ`` instead.
+-   The CLI keeps showing the traceback when importing the app raises
+    an ``ImportError`` inside the app or its dependencies, distinct from
+    the app module not being found.
+-   ``copy_current_request_context`` and ``after_this_request`` raise a
+    clear ``RuntimeError`` when used outside a request context.
+-   Fix type annotation for ``errorhandler`` and
+    ``register_error_handler``, the handler is generic over the
+    exception class it is registered for.
+-   Don't pass a no-op ``cls`` to the standard library ``json``
+    functions when the app or blueprint hasn't customized the JSON
+    encoder or decoder. This is faster on PyPy.
+-   ``get_root_path`` handles a module whose ``__file__`` is ``None``.
+
+
+Version 2.0.2
+-------------
+
+Unreleased
+
+-   ``View`` and ``MethodView`` support async handlers.
+-   Registering the same blueprint more than once with different names
+    keeps each registration's request hooks and error handlers.
+-   ``JSONEncoder`` serializes ``decimal.Decimal`` to a string.
+-   With lazy loading, the CLI re-raises the original error raised
+    while loading the app. App lookup failures raise ``NoAppException``
+    without unrelated exception context.
+-   An app factory that only takes ``**kwargs``, such as
+    ``create_app(**kwargs)``, is called without ``script_info``.
+-   Nested blueprint callbacks that run before the view, such as
+    ``before_request``, ``url_value_preprocessor``,
+    ``context_processor``, and ``url_defaults``, are called from the app
+    down to the innermost blueprint. ``after_request`` and
+    ``teardown_request`` are called from the innermost blueprint out to
+    the app.
+-   Fix type annotations: ``before_request`` may return a response,
+    ``before_first_request`` and ``teardown_*`` return values are
+    ignored, template filters, tests, and globals accept any arguments,
+    error handlers may annotate a specific exception class, and
+    ``static_folder`` accepts ``os.PathLike``.
+
+
+Version 2.0.1
+-------------
+
+Unreleased
+
+-   Re-add the ``filename`` parameter in ``send_from_directory``. The
+    ``filename`` parameter has been renamed to ``path``, the old name
+    is deprecated.
+-   Fix type annotation compatibility with Python 3.6.0, which has no
+    ``typing.NoReturn``.
+-   Raise a ``ValueError`` if a blueprint name, endpoint name, or view
+    function name contains a dot ``.`` character, instead of an
+    ``AssertionError``. Blueprint ``add_url_rule`` accepts
+    ``provide_automatic_options`` explicitly.
+-   Fix nested blueprint ``url_prefix`` composition, including prefixes
+    set on the ``Blueprint`` instance.
+-   The session is opened before URL matching, so it is available in
+    custom URL converters.
+-   Re-add the deprecated ``Config.from_json`` method, which will be
+    removed in Flask 2.1. Use ``Config.from_file`` instead.
+-   Decorator registration methods preserve the decorated function's
+    type for static type checkers.
+-   Nested blueprints are registered with their dotted name. This allows
+    different blueprints with the same name to be nested at different
+    locations. ``request.blueprints`` lists the current blueprint and
+    its parents.
+-   ``register_blueprint`` takes a ``name`` option to change the
+    (pre-dotted) name the blueprint is registered with. This allows the
+    same blueprint to be registered multiple times with unique names for
+    ``url_for``. Registering a different blueprint with an existing name
+    raises a ``ValueError``. Registering the same blueprint with the same
+    name multiple times is deprecated. Registering a blueprint on itself
+    raises a ``ValueError``.
+-   Mark top-level names as exported so type checking understands
+    imports in user projects.
+-   Fix type annotation for ``g`` and inform mypy that it is a namespace
+    object that has arbitrary attributes.
+-   Fix type annotations for ``send_file``, ``send_from_directory``, and
+    ``get_send_file_max_age``.
+-   Improve type annotation for ``stream_with_context`` to accept any
+    iterator of bytes or str.
+
+
 Version 2.0.0
 -------------
 

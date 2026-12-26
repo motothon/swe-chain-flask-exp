@@ -2,21 +2,22 @@ import flask
 from flask.sessions import SessionInterface
 
 
-def test_open_session_endpoint_not_none():
-    # Define a session interface that breaks if request.endpoint is None
+def test_open_session_before_url_matching():
+    # The session is opened before URL matching so URL converters can use
+    # it, so open_session must not rely on routing information.
+    endpoints = []
+
     class MySessionInterface(SessionInterface):
-        def save_session(self):
+        def save_session(self, app, session, response):
             pass
 
-        def open_session(self, _, request):
-            assert request.endpoint is not None
+        def open_session(self, app, request):
+            endpoints.append(request.endpoint)
+            return None
 
-    def index():
-        return "Hello World!"
-
-    # Confirm a 200 response, indicating that request.endpoint was NOT None
     app = flask.Flask(__name__)
-    app.route("/")(index)
+    app.route("/")(lambda: "Hello World!")
     app.session_interface = MySessionInterface()
     response = app.test_client().open("/")
     assert response.status_code == 200
+    assert endpoints == [None]
