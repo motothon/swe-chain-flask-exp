@@ -977,3 +977,39 @@ def test_main_does_not_warn_about_click(monkeypatch):
         warnings.simplefilter("error")
         flask.cli.main()
 
+
+
+def test_setup_requires_importlib_metadata_only_before_310():
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+    with open(os.path.join(root, "setup.py")) as f:
+        setup_py = f.read()
+
+    assert "\"importlib-metadata>=3.6.0; python_version < '3.10'\"" in setup_py
+
+
+@pytest.mark.skipif(sys.version_info >= (3, 10), reason="backport not used")
+@pytest.mark.parametrize("has_select", [True, False])
+def test_iter_entry_points_backport_api(monkeypatch, has_select):
+    import types
+
+    import flask.cli
+
+    ep = types.SimpleNamespace(name="ep")
+
+    class SelectableEntryPoints:
+        def select(self, group):
+            return [ep] if group == "flask.commands" else []
+
+    module = types.ModuleType("importlib_metadata")
+
+    if has_select:
+        # importlib_metadata >= 3.6 returns a selectable object.
+        module.entry_points = lambda: SelectableEntryPoints()
+    else:
+        # older releases return a dict of group -> entry points.
+        module.entry_points = lambda: {"flask.commands": [ep]}
+
+    monkeypatch.setitem(sys.modules, "importlib_metadata", module)
+    assert list(flask.cli._iter_entry_points("flask.commands")) == [ep]
+    assert list(flask.cli._iter_entry_points("other")) == []
