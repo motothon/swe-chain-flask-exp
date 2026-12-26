@@ -196,11 +196,16 @@ The following configuration values are used internally by Flask:
 
 .. py:data:: SESSION_COOKIE_DOMAIN
 
-    The domain match rule that the session cookie will be valid for. If not
-    set, the cookie will be valid for all subdomains of :data:`SERVER_NAME`.
-    If ``False``, the cookie's domain will not be set.
+    The value of the ``Domain`` parameter on the session cookie. If not set, browsers
+    will only send the cookie to the exact domain it was set from. Otherwise, they
+    will send it to any subdomain of the given value as well.
+
+    Not setting this value is more restricted and secure than setting it.
 
     Default: ``None``
+
+    .. versionchanged:: 2.3
+        Not set by default, does not fall back to ``SERVER_NAME``.
 
 .. py:data:: SESSION_COOKIE_PATH
 
@@ -280,14 +285,6 @@ The following configuration values are used internally by Flask:
 
     Inform the application what host and port it is bound to. Required
     for subdomain route matching support.
-
-    If set, will be used for the session cookie domain if
-    :data:`SESSION_COOKIE_DOMAIN` is not set. Modern web browsers will
-    not allow setting cookies for domains without a dot. To use a domain
-    locally, add any names that should route to the app to your
-    ``hosts`` file. ::
-
-        127.0.0.1 localhost.dev
 
     If set, ``url_for`` can generate external URLs with only an application
     context instead of a request context.
@@ -486,8 +483,8 @@ from a TOML file:
 
 .. code-block:: python
 
-    import toml
-    app.config.from_file("config.toml", load=toml.load)
+    import tomllib
+    app.config.from_file("config.toml", load=tomllib.load, text=False)
 
 Or from a JSON file:
 
@@ -555,6 +552,35 @@ Here is an example of a configuration file that uses environment variables::
 Notice that any value besides an empty string will be interpreted as a boolean
 ``True`` value in Python, which requires care if an environment explicitly sets
 values intended to be ``False``.
+
+Flask can also load environment variables that start with a specific
+prefix into the config automatically, using
+:meth:`~flask.Config.from_prefixed_env`. By default, variables starting
+with ``FLASK_`` are loaded, and the prefix is dropped from the key.
+
+.. code-block:: text
+
+    $ export FLASK_SECRET_KEY="5f352379324c22463451387a0aec5d2f"
+    $ export FLASK_MAIL_ENABLED=false
+    $ export FLASK_SQLALCHEMY_ENGINE_OPTIONS__pool_size=10
+
+.. code-block:: python
+
+    app.config.from_prefixed_env()
+    app.config["SECRET_KEY"]  # "5f352379324c22463451387a0aec5d2f"
+    app.config["MAIL_ENABLED"]  # False
+
+Each value is passed to :func:`json.loads` to try to convert it to a
+more specific type, such as a boolean, number, list, or dict. If the
+value can't be parsed, it is kept as a string. A different loading
+function can be passed with the ``loads`` argument, and a different
+prefix with the ``prefix`` argument.
+
+Items in nested dicts can be set by separating the keys with a double
+underscore (``__``). Any intermediate dicts that don't exist are
+created. Existing config values that are not mentioned by an
+environment variable are left unchanged. Keep in mind that environment
+variable names are case-insensitive on Windows.
 
 Make sure to load the configuration very early on, so that extensions have the
 ability to access the configuration when starting up.  There are other methods

@@ -1,6 +1,7 @@
 import pytest
 
 import flask
+from flask.globals import request_ctx
 from flask.sessions import SecureCookieSessionInterface
 from flask.sessions import SessionInterface
 
@@ -111,7 +112,7 @@ def test_context_binding(app):
         assert index() == "Hello World!"
     with app.test_request_context("/meh"):
         assert meh() == "http://localhost/meh"
-    assert flask._request_ctx_stack.top is None
+    assert not flask.request
 
 
 def test_context_test(app):
@@ -147,7 +148,7 @@ class TestGreenletContextCopying:
         @app.route("/")
         def index():
             flask.session["fizz"] = "buzz"
-            reqctx = flask._request_ctx_stack.top.copy()
+            reqctx = request_ctx.copy()
 
             def g():
                 assert not flask.request
@@ -318,3 +319,44 @@ def test_normal_environ_completes():
 
     response = app.test_client().get("/", headers={"host": "xn--on-0ia.com"})
     assert response.status_code == 200
+
+
+def test_copy_current_request_context_sync(app):
+    with app.test_request_context("/?foo=bar"):
+
+        @flask.copy_current_request_context
+        def work(x):
+            return flask.request.args["foo"] + x
+
+    assert work("!") == "bar!"
+
+
+def test_copy_current_request_context_async(app):
+    pytest.importorskip("asgiref")
+
+    with app.test_request_context("/?foo=bar"):
+
+        @flask.copy_current_request_context
+        async def work(x):
+            return flask.request.args["foo"] + x
+
+    assert work("!") == "bar!"
+
+
+def test_request_context_g_removed(app):
+    with app.test_request_context() as ctx:
+        assert not hasattr(ctx, "g")
+
+
+def test_exit_stack_contexts(app):
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        stack.enter_context(app.app_context())
+        stack.enter_context(app.test_request_context("/x"))
+        client = stack.enter_context(app.test_client())
+        assert flask.request.path == "/x"
+        assert client is not None
+
+    assert not flask.has_request_context()
+    assert not flask.has_app_context()

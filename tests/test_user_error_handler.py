@@ -19,10 +19,11 @@ def test_error_handler_no_match(app, client):
         assert isinstance(e, CustomException)
         return "custom"
 
-    with pytest.raises(
-        AssertionError, match="Custom exceptions must be subclasses of Exception."
-    ):
+    with pytest.raises(ValueError, match="is not a subclass of Exception"):
         app.register_error_handler(UnacceptableCustomException, None)
+
+    with pytest.raises(TypeError, match="is an instance, not a class"):
+        app.register_error_handler(CustomException(), None)
 
     @app.errorhandler(500)
     def handle_500(e):
@@ -287,3 +288,66 @@ class TestGenericHandlers:
         assert client.get("/error").data == b"direct KeyError"
         assert client.get("/abort").data == b"direct InternalServerError"
         assert client.get("/not-found").data == b"direct NotFound"
+
+
+def test_specific_exception_handler_typed(app, client):
+    class CustomError(Exception):
+        def __init__(self, detail: str) -> None:
+            self.detail = detail
+
+    @app.errorhandler(CustomError)
+    def handle_custom(e: CustomError):
+        return e.detail, 400
+
+    def handle_404(e: NotFound):
+        return "nf", 404
+
+    app.register_error_handler(404, handle_404)
+
+    with pytest.raises(ValueError, match="is not a recognized HTTP error code"):
+        app.register_error_handler(999, handle_404)
+
+    @app.route("/")
+    def index():
+        raise CustomError("detail")
+
+    rv = client.get("/")
+    assert rv.status_code == 400
+    assert rv.data == b"detail"
+    assert client.get("/missing").data == b"nf"
+
+
+def test_same_handler_multiple_exceptions(app, client):
+    class ErrorA(Exception):
+        pass
+
+    class ErrorB(Exception):
+        pass
+
+    bp = flask.Blueprint("bp", __name__)
+
+    def handle(e: "ErrorA | ErrorB"):
+        return type(e).__name__, 418
+
+    app.register_error_handler(ErrorA, handle)
+    app.errorhandler(ErrorB)(handle)
+    bp.app_errorhandler(Forbidden)(handle)
+    app.register_blueprint(bp)
+
+    @app.route("/a")
+    def a():
+        raise ErrorA()
+
+    @app.route("/b")
+    def b():
+        raise ErrorB()
+
+    @app.route("/f")
+    def f():
+        flask.abort(403)
+
+    assert client.get("/a").data == b"ErrorA"
+    assert client.get("/b").data == b"ErrorB"
+    rv = client.get("/f")
+    assert rv.status_code == 418
+    assert rv.data == b"Forbidden"

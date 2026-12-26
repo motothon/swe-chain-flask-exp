@@ -1,3 +1,4 @@
+import flask
 from werkzeug.routing import BaseConverter
 
 from flask import has_request_context
@@ -38,3 +39,28 @@ def test_context_available(app, client):
         return name
 
     assert client.get("/admin").data == b"admin"
+
+
+def test_custom_converters_can_access_session(app, client):
+    from werkzeug.routing import BaseConverter
+
+    class SessionConverter(BaseConverter):
+        def to_python(self, value):
+            # The session must already be open during URL matching.
+            assert flask.session is not None
+            return f"{value}:{flask.session.get('user', 'anon')}"
+
+    app.url_map.converters["sess"] = SessionConverter
+
+    @app.route("/login")
+    def login():
+        flask.session["user"] = "alice"
+        return ""
+
+    @app.route("/<sess:value>")
+    def index(value):
+        return value
+
+    assert client.get("/x").data == b"x:anon"
+    client.get("/login")
+    assert client.get("/x").data == b"x:alice"

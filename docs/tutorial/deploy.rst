@@ -16,20 +16,19 @@ Build and Install
 
 When you want to deploy your application elsewhere, you build a
 distribution file. The current standard for Python distribution is the
-*wheel* format, with the ``.whl`` extension. Make sure the wheel library
+*wheel* format, with the ``.whl`` extension. Make sure the build tool
 is installed first:
 
 .. code-block:: none
 
-    $ pip install wheel
+    $ pip install build
 
-Running ``setup.py`` with Python gives you a command line tool to issue
-build-related commands. The ``bdist_wheel`` command will build a wheel
-distribution file.
+Use the tool to build a wheel distribution file. It reads the
+``pyproject.toml`` file to know how to build the project.
 
 .. code-block:: none
 
-    $ python setup.py bdist_wheel
+    $ python -m build --wheel
 
 You can find the file in ``dist/flaskr-1.0.0-py3-none-any.whl``. The
 file name is in the format of {project name}-{version}-{python tag}

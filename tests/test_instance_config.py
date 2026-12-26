@@ -119,3 +119,95 @@ def test_egg_installed_paths(install_egg, modules_tmpdir, modules_tmpdir_prefix)
     finally:
         if "site_egg" in sys.modules:
             del sys.modules["site_egg"]
+
+
+@pytest.mark.parametrize("as_module", [False, True])
+def test_uninstalled_namespace_paths(tmpdir, monkeypatch, purge_module, as_module):
+    def create_namespace(package):
+        project = tmpdir.join(f"project-{package}")
+        monkeypatch.syspath_prepend(str(project))
+        source = "import flask\napp = flask.Flask(__name__)\n"
+
+        if as_module:
+            project.join("namespace").join(f"{package}.py").write(source, ensure=True)
+        else:
+            project.join("namespace").join(package).join("__init__.py").write(
+                source, ensure=True
+            )
+
+        return project
+
+    # package2 is created first, so the other project comes first on
+    # sys.path and in the namespace's search locations.
+    project2 = create_namespace("package2")
+    _ = create_namespace("package1")
+    purge_module("namespace.package2")
+    purge_module("namespace")
+    sys.modules.pop("namespace", None)
+
+    from namespace.package2 import app
+
+    assert app.instance_path == str(project2.join("instance"))
+
+
+def test_prefix_sibling_is_not_installed(tmpdir, monkeypatch, purge_module):
+    """A path that only shares a string prefix with ``sys.prefix`` is
+    not considered installed.
+    """
+    monkeypatch.setattr(sys, "prefix", str(tmpdir.join("env")))
+    project = tmpdir.join("env2")
+    project.join("sibling_app.py").write(
+        "import flask\napp = flask.Flask(__name__)\n", ensure=True
+    )
+    monkeypatch.syspath_prepend(str(project))
+    purge_module("sibling_app")
+
+    from sibling_app import app
+
+    assert app.instance_path == str(project.join("instance"))
+
+
+def test_find_package_unresolvable_uses_cwd(monkeypatch):
+    import importlib.util
+
+    from flask.scaffold import find_package
+
+    def find_spec(name, *args, **kwargs):
+        raise ValueError(f"{name}.__spec__ is None")
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    prefix, path = find_package("__main__")
+    assert prefix is None
+    assert path == os.getcwd()
+
+
+def test_direct_script_paths(tmp_path):
+    """An app created with ``Flask(__name__)`` in a script run directly
+    (``__name__ == "__main__"``) uses the script's directory as the root
+    path and the working directory for the instance path.
+    """
+    import subprocess
+
+    script_dir = tmp_path / "project"
+    script_dir.mkdir()
+    script = script_dir / "app.py"
+    script.write_text(
+        "import flask\n"
+        "app = flask.Flask(__name__)\n"
+        "print(app.root_path)\n"
+        "print(app.instance_path)\n"
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [os.path.dirname(os.path.dirname(flask.__file__)), env.get("PYTHONPATH", "")]
+    )
+    out = subprocess.run(
+        [sys.executable, "-W", "error", str(script)],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    assert out[0] == str(script_dir)
+    assert out[1] == os.path.join(str(tmp_path), "instance")

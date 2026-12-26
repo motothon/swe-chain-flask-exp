@@ -1,13 +1,15 @@
 import click
 import pytest
-import werkzeug
 
 import flask
 from flask import appcontext_popped
 from flask.cli import ScriptInfo
+from flask.globals import _cv_request
 from flask.json import jsonify
 from flask.testing import EnvironBuilder
 from flask.testing import FlaskCliRunner
+from flask.testing import _get_werkzeug_version
+from flask.testing import FlaskClient
 
 try:
     import blinker
@@ -50,7 +52,13 @@ def test_environ_base_default(app, client, app_ctx):
 
     rv = client.get("/")
     assert rv.data == b"127.0.0.1"
-    assert flask.g.user_agent == f"werkzeug/{werkzeug.__version__}"
+    assert flask.g.user_agent == f"werkzeug/{_get_werkzeug_version()}"
+
+
+def test_werkzeug_version_from_metadata():
+    import importlib.metadata
+
+    assert _get_werkzeug_version() == importlib.metadata.version("werkzeug")
 
 
 def test_environ_base_modified(app, client, app_ctx):
@@ -111,7 +119,7 @@ def test_path_is_url(app):
 
 def test_environbuilder_json_dumps(app):
     """EnvironBuilder.json_dumps() takes settings from the app."""
-    app.config["JSON_AS_ASCII"] = False
+    app.json.ensure_ascii = False
     eb = EnvironBuilder(app, json="\u20ac")
     assert eb.input_stream.read().decode("utf8") == '"\u20ac"'
 
@@ -206,10 +214,9 @@ def test_session_transactions_keep_context(app, client, req_ctx):
 
 def test_session_transaction_needs_cookies(app):
     c = app.test_client(use_cookies=False)
-    with pytest.raises(RuntimeError) as e:
+    with pytest.raises(TypeError, match="use_cookies=True"):
         with c.session_transaction():
             pass
-    assert "cookies" in str(e.value)
 
 
 def test_test_client_context_binding(app, client):
@@ -264,16 +271,15 @@ def test_test_client_calls_teardown_handlers(app, client):
     with client:
         assert called == []
         client.get("/")
-        assert called == []
+        assert called == [None]
+
     assert called == [None]
 
-    del called[:]
     with client:
-        assert called == []
-        client.get("/")
-        assert called == []
-        client.get("/")
         assert called == [None]
+        client.get("/")
+        assert called == [None, None]
+
     assert called == [None, None]
 
 
@@ -412,13 +418,155 @@ def test_cli_custom_obj(app):
 def test_client_pop_all_preserved(app, req_ctx, client):
     @app.route("/")
     def index():
-        # stream_with_context pushes a third context, preserved by client
-        return flask.Response(flask.stream_with_context("hello"))
+        # stream_with_context pushes a third context, preserved by response
+        return flask.stream_with_context("hello")
 
-    # req_ctx fixture pushed an initial context, not marked preserved
+    # req_ctx fixture pushed an initial context
     with client:
         # request pushes a second request context, preserved by client
-        client.get("/")
+        rv = client.get("/")
 
+    # close the response, releasing the context held by stream_with_context
+    rv.close()
     # only req_ctx fixture should still be pushed
-    assert flask._request_ctx_stack.top is req_ctx
+    assert _cv_request.get(None) is req_ctx
+
+
+def test_client_stream_consumed_in_block_does_not_leak(app, req_ctx, client):
+    teardowns = []
+
+    @app.teardown_request
+    def teardown(exc):
+        teardowns.append(flask.request.path)
+
+    @app.route("/")
+    def index():
+        return flask.stream_with_context("hello")
+
+    with client:
+        rv = client.get("/")
+        assert rv.data == b"hello"
+
+    # the streamed context was cleaned up exactly once, nothing leaked
+    assert teardowns == ["/"]
+    assert _cv_request.get(None) is req_ctx
+
+    with client:
+        client.get("/")
+        rv.close()
+
+    assert _cv_request.get(None) is req_ctx
+
+
+def test_client_preserves_request_specific_contexts(app, client):
+    @app.route("/<name>")
+    def index(name):
+        flask.g.name = name
+        return name
+
+    with client:
+        client.get("/a")
+        first = flask.request._get_current_object()
+        assert flask.g.name == "a"
+        client.get("/b")
+        # previous preserved contexts are popped before the next request
+        assert flask.request._get_current_object() is not first
+        assert flask.request.path == "/b"
+        assert flask.g.name == "b"
+
+    assert not flask.request
+    assert not flask.current_app
+
+
+def test_client_nested_raises(client):
+    with client:
+        with pytest.raises(RuntimeError, match="Cannot nest client invocations"):
+            with client:
+                pass
+
+
+def test_response_json_module_is_app_json(app, client):
+    @app.route("/")
+    def index():
+        return {"a": 1}
+
+    rv = client.get("/")
+    assert rv.json_module is app.json
+    assert rv.json == {"a": 1}
+
+
+def test_response_has_request_environ(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    rv = client.get("/")
+    assert rv.data == b"ok"
+    assert rv.request.environ["PATH_INFO"] == "/"
+
+
+def test_as_tuple_removed(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    with pytest.raises(TypeError):
+        client.get("/", as_tuple=True)
+
+
+def test_client_open_override_follow_redirects(app):
+    class CustomClient(FlaskClient):
+        def open(self, *args, **kwargs):
+            kwargs.setdefault("environ_overrides", {})["HTTP_X_CUSTOM"] = "1"
+            return super().open(*args, **kwargs)
+
+    @app.route("/redirect")
+    def redirect_view():
+        return flask.redirect("/target")
+
+    @app.route("/target")
+    def target():
+        return {
+            "custom": flask.request.headers.get("X-Custom"),
+            "remote": flask.request.remote_addr,
+            "preserved": "werkzeug.debug.preserve_context" in flask.request.environ,
+        }
+
+    app.test_client_class = CustomClient
+    client = app.test_client()
+    rv = client.get("/redirect", follow_redirects=True)
+    assert rv.status_code == 200
+    assert rv.request.path == "/target"
+    assert rv.json["custom"] == "1"
+    assert rv.json["remote"] == "127.0.0.1"
+    assert rv.json["preserved"] is False
+
+    with client:
+        rv = client.get("/redirect", follow_redirects=True)
+        assert rv.json["preserved"] is True
+        assert flask.request.path == "/target"
+
+
+def test_session_transaction_werkzeug_23_cookie_api(app):
+    """The Werkzeug >= 2.3.3 cookie API is used when present, passing
+    the (server_name, path, headers) signature.
+    """
+    client = app.test_client()
+    calls = []
+    client._cookies = {}
+    client._add_cookies_to_wsgi = lambda environ: None
+
+    def update(server_name, path, headers):
+        calls.append((server_name, path, list(headers)))
+
+    client._update_cookies_from_response = update
+
+    with client.session_transaction() as sess:
+        sess["foo"] = "bar"
+
+    assert len(calls) == 1
+    server_name, path, set_cookie = calls[0]
+    assert server_name == "localhost"
+    assert path == "/"
+    assert len(set_cookie) == 1
+    assert set_cookie[0].startswith("session=")

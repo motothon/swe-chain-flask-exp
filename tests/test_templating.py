@@ -3,6 +3,7 @@ import logging
 import pytest
 import werkzeug.serving
 from jinja2 import TemplateNotFound
+from markupsafe import Markup
 
 import flask
 
@@ -27,6 +28,60 @@ def test_original_win(app, client):
 
     rv = client.get("/")
     assert rv.data == b"42"
+
+
+def test_simple_stream(app, client):
+    @app.route("/")
+    def index():
+        return flask.stream_template_string("{{ config }}", config=42)
+
+    rv = client.get("/")
+    assert rv.data == b"42"
+
+
+def test_stream_template_keeps_request_context(app, client):
+    @app.context_processor
+    def ctx():
+        return {"value": 23}
+
+    @app.route("/")
+    def index():
+        return flask.stream_template_string(
+            "{{ value }}|{{ request.path }}|{{ foo }}", foo="bar"
+        )
+
+    rv = client.get("/")
+    assert rv.data == b"23|/|bar"
+
+
+def test_stream_template_file(app, client):
+    @app.context_processor
+    def context_processor():
+        return {"injected_value": 42}
+
+    @app.route("/")
+    def index():
+        return flask.stream_template("context_template.html", value=23)
+
+    rv = client.get("/")
+    assert rv.data == b"<p>23|42"
+
+
+def test_stream_template_signals(app, app_ctx):
+    recorded = []
+
+    def record(sender, template, context):
+        recorded.append(context["x"])
+
+    flask.template_rendered.connect(record, app)
+
+    try:
+        rv = flask.stream_template_string("{{ x }}", x=1)
+        assert recorded == []
+        assert "".join(rv) == "1"
+        assert recorded == [1]
+    finally:
+        flask.template_rendered.disconnect(record, app)
 
 
 def test_request_less_rendering(app, app_ctx):
@@ -64,7 +119,7 @@ def test_escaping(app, client):
     @app.route("/")
     def index():
         return flask.render_template(
-            "escaping_template.html", text=text, html=flask.Markup(text)
+            "escaping_template.html", text=text, html=Markup(text)
         )
 
     lines = client.get("/").data.splitlines()
@@ -84,7 +139,7 @@ def test_no_escaping(app, client):
     @app.route("/")
     def index():
         return flask.render_template(
-            "non_escaping_template.txt", text=text, html=flask.Markup(text)
+            "non_escaping_template.txt", text=text, html=Markup(text)
         )
 
     lines = client.get("/").data.splitlines()
@@ -388,12 +443,28 @@ def test_templates_auto_reload_debug_run(app, monkeypatch):
     monkeypatch.setattr(werkzeug.serving, "run_simple", run_simple_mock)
 
     app.run()
-    assert not app.templates_auto_reload
     assert not app.jinja_env.auto_reload
 
     app.run(debug=True)
-    assert app.templates_auto_reload
     assert app.jinja_env.auto_reload
+
+
+def test_debug_setter_respects_templates_auto_reload_config(app):
+    app.config["TEMPLATES_AUTO_RELOAD"] = False
+    app.debug = True
+    assert app.jinja_env.auto_reload is False
+
+    app = flask.Flask(__name__)
+    app.debug = True
+    assert app.jinja_env.auto_reload is True
+    app.debug = False
+    assert app.jinja_env.auto_reload is False
+
+
+def test_templates_auto_reload_property_removed(app):
+    assert not hasattr(app, "templates_auto_reload")
+    app.config["TEMPLATES_AUTO_RELOAD"] = True
+    assert app.jinja_env.auto_reload is True
 
 
 def test_template_loader_debugging(test_apps, monkeypatch):
@@ -441,3 +512,50 @@ def test_custom_jinja_env():
 
     app = CustomFlask(__name__)
     assert isinstance(app.jinja_env, CustomEnvironment)
+
+
+@pytest.mark.parametrize(
+    ("func", "arg"),
+    [
+        (flask.render_template, "template_test.html"),
+        (flask.render_template_string, "{{ 1 }}"),
+    ],
+)
+def test_render_without_app_context(func, arg):
+    with pytest.raises(RuntimeError, match="outside of application context"):
+        func(arg)
+
+
+def test_escaping_svg(app, client):
+    text = "<p>Hello World!"
+
+    @app.route("/")
+    def index():
+        return flask.render_template("escaping_template.svg", text=text)
+
+    assert client.get("/").data.strip() == (
+        b'<svg xmlns="http://www.w3.org/2000/svg">'
+        b"<text>&lt;p&gt;Hello World!</text></svg>"
+    )
+
+
+def test_select_jinja_autoescape_extensions(app):
+    for name in ("a.html", "a.htm", "a.xml", "a.xhtml", "a.svg"):
+        assert app.select_jinja_autoescape(name)
+
+    assert not app.select_jinja_autoescape("a.txt")
+
+
+def test_template_folder_pathlib(tmp_path):
+    from pathlib import Path
+
+    (tmp_path / "tpl").mkdir()
+    (tmp_path / "tpl" / "index.html").write_text("{{ v }}")
+    app = flask.Flask(__name__, root_path=str(tmp_path), template_folder=Path("tpl"))
+    bp = flask.Blueprint("bp", __name__, root_path=str(tmp_path), template_folder=Path("tpl"))
+    app.register_blueprint(bp)
+
+    with app.app_context():
+        assert flask.render_template("index.html", v="<x>") == "&lt;x&gt;"
+
+    assert bp.jinja_loader is not None

@@ -1,4 +1,5 @@
 import datetime
+import decimal
 import io
 import uuid
 
@@ -7,6 +8,8 @@ from werkzeug.http import http_date
 
 import flask
 from flask import json
+from flask.json.provider import DefaultJSONProvider
+from flask.json.provider import JSONProvider
 
 
 @pytest.mark.parametrize("debug", (True, False))
@@ -47,10 +50,14 @@ def test_json_custom_mimetypes(app, client):
     "test_value,expected", [(True, '"\\u2603"'), (False, '"\u2603"')]
 )
 def test_json_as_unicode(test_value, expected, app, app_ctx):
-
-    app.config["JSON_AS_ASCII"] = test_value
-    rv = flask.json.dumps("\N{SNOWMAN}")
+    app.json.ensure_ascii = test_value
+    rv = app.json.dumps("\N{SNOWMAN}")
     assert rv == expected
+
+
+def test_json_sort_keys_disabled(app, app_ctx):
+    app.json.sort_keys = False
+    assert flask.json.dumps({"b": 1, "a": 2}) == '{"b": 1, "a": 2}'
 
 
 def test_json_dump_to_file(app, app_ctx):
@@ -169,7 +176,7 @@ def test_jsonify_aware_datetimes(tz):
     dt = datetime.datetime(2017, 1, 1, 12, 34, 56, tzinfo=tzinfo)
     gmt = FixedOffset(hours=0, name="GMT")
     expected = dt.astimezone(gmt).strftime('"%a, %d %b %Y %H:%M:%S %Z"')
-    assert flask.json.JSONEncoder().encode(dt) == expected
+    assert flask.json.dumps(dt) == expected
 
 
 def test_jsonify_uuid_types(app, client):
@@ -214,29 +221,34 @@ def test_tojson_filter(app, req_ctx):
     )
 
 
+class X:  # noqa: B903
+    def __init__(self, val):
+        self.val = val
+
+
+def _x_default(o):
+    if isinstance(o, X):
+        return f"<{o.val}>"
+
+    return DefaultJSONProvider.default(o)
+
+
+class CustomProvider(DefaultJSONProvider):
+    def object_hook(self, obj):
+        if len(obj) == 1 and "_foo" in obj:
+            return X(obj["_foo"])
+
+        return obj
+
+    def loads(self, s, **kwargs):
+        kwargs.setdefault("object_hook", self.object_hook)
+        return super().loads(s, **kwargs)
+
+
 def test_json_customization(app, client):
-    class X:  # noqa: B903, for Python2 compatibility
-        def __init__(self, val):
-            self.val = val
-
-    class MyEncoder(flask.json.JSONEncoder):
-        def default(self, o):
-            if isinstance(o, X):
-                return f"<{o.val}>"
-            return flask.json.JSONEncoder.default(self, o)
-
-    class MyDecoder(flask.json.JSONDecoder):
-        def __init__(self, *args, **kwargs):
-            kwargs.setdefault("object_hook", self.object_hook)
-            flask.json.JSONDecoder.__init__(self, *args, **kwargs)
-
-        def object_hook(self, obj):
-            if len(obj) == 1 and "_foo" in obj:
-                return X(obj["_foo"])
-            return obj
-
-    app.json_encoder = MyEncoder
-    app.json_decoder = MyDecoder
+    app.json_provider_class = CustomProvider
+    app.json = CustomProvider(app)
+    app.json.default = _x_default
 
     @app.route("/", methods=["POST"])
     def index():
@@ -250,47 +262,20 @@ def test_json_customization(app, client):
     assert rv.data == b'"<42>"'
 
 
-def test_blueprint_json_customization(app, client):
-    class X:
-        __slots__ = ("val",)
+def test_json_provider_class_subclass(client):
+    class MyFlask(flask.Flask):
+        json_provider_class = CustomProvider
 
-        def __init__(self, val):
-            self.val = val
+    app = MyFlask(__name__)
+    assert isinstance(app.json, CustomProvider)
+    app.json.default = _x_default
 
-    class MyEncoder(flask.json.JSONEncoder):
-        def default(self, o):
-            if isinstance(o, X):
-                return f"<{o.val}>"
-
-            return flask.json.JSONEncoder.default(self, o)
-
-    class MyDecoder(flask.json.JSONDecoder):
-        def __init__(self, *args, **kwargs):
-            kwargs.setdefault("object_hook", self.object_hook)
-            flask.json.JSONDecoder.__init__(self, *args, **kwargs)
-
-        def object_hook(self, obj):
-            if len(obj) == 1 and "_foo" in obj:
-                return X(obj["_foo"])
-
-            return obj
-
-    bp = flask.Blueprint("bp", __name__)
-    bp.json_encoder = MyEncoder
-    bp.json_decoder = MyDecoder
-
-    @bp.route("/bp", methods=["POST"])
+    @app.post("/")
     def index():
-        return flask.json.dumps(flask.request.get_json()["x"])
+        return flask.jsonify(flask.request.get_json()["x"])
 
-    app.register_blueprint(bp)
-
-    rv = client.post(
-        "/bp",
-        data=flask.json.dumps({"x": {"_foo": 42}}),
-        content_type="application/json",
-    )
-    assert rv.data == b'"<42>"'
+    rv = app.test_client().post("/", json={"x": {"_foo": 42}})
+    assert rv.get_json() == "<42>"
 
 
 def _has_encoding(name):
@@ -325,7 +310,7 @@ def test_modified_url_encoding(app, client):
 def test_json_key_sorting(app, client):
     app.debug = True
 
-    assert app.config["JSON_SORT_KEYS"]
+    assert app.json.sort_keys
     d = dict.fromkeys(range(20), "foo")
 
     @app.route("/")
@@ -400,3 +385,228 @@ def test_html_method():
 
     result = json.dumps(ObjectWithHTML())
     assert result == '"<p>test</p>"'
+
+
+def test_json_decimal():
+    from decimal import Decimal
+
+    assert flask.json.dumps(Decimal("0.003")) == '"0.003"'
+    assert flask.json.dumps({"v": Decimal("1.10")}) == '{"v": "1.10"}'
+
+
+def test_jsonify_decimal(app, client):
+    from decimal import Decimal
+
+    @app.route("/")
+    def index():
+        return flask.jsonify(value=Decimal("12.3456789012345678901234567890"))
+
+    rv = client.get("/")
+    assert rv.get_json() == {"value": "12.3456789012345678901234567890"}
+
+
+def test_json_dataclass(app, app_ctx):
+    import dataclasses
+
+    @dataclasses.dataclass
+    class Data:
+        name: str
+        value: int
+
+    assert json.loads(json.dumps(Data("a", 1))) == {"name": "a", "value": 1}
+
+
+def test_json_encoding_argument_removed(app, app_ctx):
+    with pytest.raises(TypeError):
+        json.dumps({"a": 1}, encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        json.loads('{"a": 1}', encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        json.dump({"a": 1}, io.StringIO(), encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        json.load(io.StringIO('{"a": 1}'), encoding="utf-8")
+
+
+def test_json_dump_binary_file_removed(app, app_ctx):
+    with pytest.raises(TypeError):
+        json.dump({"a": 1}, io.BytesIO())
+
+
+@pytest.mark.parametrize("data", ['{"a": [1, "é"]}', '{"a": [1, "é"]}'.encode()])
+def test_loads_str_and_bytes(app_ctx, data):
+    assert flask.json.loads(data) == {"a": [1, "é"]}
+
+
+def test_no_app_fallback():
+    # Without an app context, the standard library is used with the
+    # default function for extra types.
+    import decimal
+
+    assert json.dumps({"b": decimal.Decimal("1.5")}) == '{"b": "1.5"}'
+    assert json.loads('{"a": 1}') == {"a": 1}
+    out = io.StringIO()
+    json.dump([1], out)
+    out.seek(0)
+    assert json.load(out) == [1]
+
+
+def test_dumps_loads_delegate_to_app_json(app, app_ctx):
+    class Provider(JSONProvider):
+        def dumps(self, obj, **kwargs):
+            return "dumped"
+
+        def loads(self, s, **kwargs):
+            return "loaded"
+
+    app.json = Provider(app)
+    assert json.dumps({"a": 1}) == "dumped"
+    assert json.loads("{}") == "loaded"
+    out = io.StringIO()
+    json.dump({"a": 1}, out)
+    assert out.getvalue() == "dumped"
+    assert json.load(io.StringIO("{}")) == "loaded"
+    rv = flask.jsonify(1, 2)
+    assert rv.mimetype == "application/json"
+    assert rv.data == b"dumped"
+
+
+def test_custom_provider_used_everywhere(app, client):
+    class Provider(JSONProvider):
+        def dumps(self, obj, **kwargs):
+            return _json_lib_dumps(obj)
+
+        def loads(self, s, **kwargs):
+            data = _json_lib_loads(s)
+
+            if isinstance(data, dict):
+                data["provider"] = True
+
+            return data
+
+    app.json = Provider(app)
+
+    @app.post("/")
+    def index():
+        return {"got": flask.request.get_json()}
+
+    @app.get("/list")
+    def list_view():
+        return [1, 2]
+
+    rv = client.post("/", json={"a": 1})
+    assert rv.mimetype == "application/json"
+    assert rv.get_json() == {"got": {"a": 1, "provider": True}, "provider": True}
+    rv = client.get("/list")
+    assert rv.get_json() == [1, 2]
+
+    with app.test_request_context():
+        rv = flask.render_template_string("{{ x|tojson }}", x={"b": "<"})
+
+    assert rv == '{"b": "\\u003c"}'
+
+
+def _json_lib_dumps(obj):
+    import json as _json
+
+    return _json.dumps(obj)
+
+
+def _json_lib_loads(s):
+    import json as _json
+
+    return _json.loads(s)
+
+
+def test_response_args_and_kwargs(app):
+    rv = app.json.response()
+    assert rv.get_json() is None
+    assert app.json.response(1, 2).get_json() == [1, 2]
+    assert app.json.response(a=1).get_json() == {"a": 1}
+    assert app.json.response([1]).get_json() == [1]
+
+    with pytest.raises(TypeError, match="args or kwargs"):
+        app.json.response(1, a=2)
+
+
+def test_base_provider_not_implemented(app):
+    provider = JSONProvider(app)
+
+    with pytest.raises(NotImplementedError):
+        provider.dumps({})
+
+    with pytest.raises(NotImplementedError):
+        provider.loads("{}")
+
+
+def test_jsonify_list_from_view(app, client):
+    @app.route("/")
+    def index():
+        return flask.jsonify([1, "a"])
+
+    rv = client.get("/")
+    assert rv.get_json() == [1, "a"]
+
+
+def test_removed_legacy_json_apis(app):
+    assert not hasattr(flask.json, "JSONEncoder")
+    assert not hasattr(flask.json, "JSONDecoder")
+    assert not hasattr(flask.json, "htmlsafe_dumps")
+    assert not hasattr(flask.json, "htmlsafe_dump")
+    assert not hasattr(app, "json_encoder")
+    assert not hasattr(app, "json_decoder")
+
+    for key in (
+        "JSON_AS_ASCII",
+        "JSON_SORT_KEYS",
+        "JSONIFY_PRETTYPRINT_REGULAR",
+        "JSONIFY_MIMETYPE",
+    ):
+        assert key not in app.config
+
+
+def test_app_param_removed(app):
+    # Without an app context the arguments go to the json library,
+    # which does not accept "app".
+    with pytest.raises(TypeError):
+        flask.json.dumps({"a": 1}, app=app)
+
+    with pytest.raises(TypeError):
+        flask.json.loads('{"a": 1}', app=app)
+
+
+@pytest.mark.parametrize(
+    "key,value",
+    [
+        ("JSON_AS_ASCII", False),
+        ("JSON_SORT_KEYS", False),
+        ("JSONIFY_PRETTYPRINT_REGULAR", True),
+        ("JSONIFY_MIMETYPE", "text/plain"),
+    ],
+)
+def test_legacy_json_config_ignored(app, client, key, value):
+    app.config[key] = value
+
+    @app.route("/")
+    def index():
+        return flask.jsonify({"b": "\N{SNOWMAN}", "a": 1})
+
+    rv = client.get("/")
+    assert rv.mimetype == "application/json"
+    assert rv.data == b'{"a":1,"b":"\\u2603"}\n'
+
+
+def test_blueprint_json_customization_via_provider(app, client):
+    bp = flask.Blueprint("bp", __name__)
+
+    @bp.route("/bp", methods=["POST"])
+    def index():
+        return flask.json.dumps(flask.request.get_json()["x"])
+
+    app.register_blueprint(bp)
+    app.json = CustomProvider(app)
+    app.json.default = _x_default
+    rv = client.post("/bp", json={"x": {"_foo": 42}})
+    assert rv.data == b'"<42>"'
