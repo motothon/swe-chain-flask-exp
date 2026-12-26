@@ -489,3 +489,10 @@ def test_json_encoding_argument_removed(app, app_ctx):
 def test_json_dump_binary_file_removed(app, app_ctx):
     with pytest.raises(TypeError):
         json.dump({"a": 1}, io.BytesIO())
+
+
+@pytest.mark.parametrize("data", ['{"a": [1, "é"]}', '{"a": [1, "é"]}'.encode()])
+def test_loads_str_and_bytes(app, data):
+    with app.app_context():
+        assert flask.json.loads(data) == {"a": [1, "é"]}
+    assert flask.json.loads(data, app=app) == {"a": [1, "é"]}

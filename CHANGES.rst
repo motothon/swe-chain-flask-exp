@@ -1,5 +1,16 @@
 .. currentmodule:: flask
 
+Version 2.1.2
+-------------
+
+Unreleased
+
+-   Fix type annotation for ``json.loads``, it accepts str or bytes.
+-   When using ``flask run``, the ``--cert`` and ``--key`` options can
+    be given in either order. Previously ``--key`` before ``--cert``
+    raised an error.
+
+
 Version 2.1.1
 -------------
 
