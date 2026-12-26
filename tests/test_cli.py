@@ -4,6 +4,7 @@ import os
 import ssl
 import sys
 import types
+import warnings
 from functools import partial
 from unittest.mock import patch
 
@@ -16,6 +17,7 @@ from flask import Blueprint
 from flask import current_app
 from flask import Flask
 from flask.cli import AppGroup
+from flask.cli import call_factory
 from flask.cli import dotenv
 from flask.cli import find_best_app
 from flask.cli import FlaskGroup
@@ -146,6 +148,46 @@ def test_find_best_app(test_apps):
 
     pytest.raises(TypeError, find_best_app, script_info, Module)
 
+    class Module:
+        @staticmethod
+        def create_app(**kwargs):
+            assert kwargs == {}
+            return Flask("appname")
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", DeprecationWarning)
+        app = find_best_app(script_info, Module)
+
+    assert isinstance(app, Flask)
+    assert app.name == "appname"
+
+    class Module:
+        @staticmethod
+        def create_app(*args):
+            assert args == ()
+            return Flask("appname")
+
+    assert find_best_app(script_info, Module).name == "appname"
+
+    class Module:
+        @staticmethod
+        def create_app(*, foo):
+            return Flask("appname")
+
+    # A required keyword-only parameter is not given script_info.
+    pytest.raises(NoAppException, find_best_app, script_info, Module)
+
+    class Module:
+        @staticmethod
+        def create_app(script_info):
+            return Flask("appname", static_folder=None), script_info
+
+    # script_info is passed once, by name, not also positionally.
+    with pytest.warns(DeprecationWarning):
+        rv = call_factory(script_info, Module.create_app)
+
+    assert rv[1] is script_info
+
 
 @pytest.mark.parametrize(
     "value,path,result",
@@ -237,8 +279,51 @@ def test_locate_app(test_apps, iname, aname, result):
 def test_locate_app_raises(test_apps, iname, aname):
     info = ScriptInfo()
 
-    with pytest.raises(NoAppException):
+    with pytest.raises(NoAppException) as exc_info:
         locate_app(info, iname, aname)
+
+    # Internal lookup errors are not chained onto the NoAppException.
+    exc = exc_info.value
+    assert exc.__cause__ is None
+    assert exc.__context__ is None or exc.__suppress_context__
+
+
+def test_lazy_loading_preserves_original_error():
+    from flask.cli import DispatchingApp
+
+    class AppLoadError(Exception):
+        pass
+
+    def loader():
+        raise AppLoadError("broken app")
+
+    app = DispatchingApp(loader, use_eager_loading=False)
+    # Wait for the background loader thread to record the error.
+    import time
+
+    deadline = time.monotonic() + 5
+
+    while app._bg_loading_exc_info is None and time.monotonic() < deadline:
+        time.sleep(0.01)
+
+    assert app._bg_loading_exc_info is not None
+
+    with pytest.raises(AppLoadError, match="broken app"):
+        app({}, lambda *a: None)
+
+    # The error is only re-raised once, then loading is retried.
+    with pytest.raises(AppLoadError, match="broken app"):
+        app({}, lambda *a: None)
+
+
+def test_eager_loading_raises_original_error():
+    from flask.cli import DispatchingApp
+
+    def loader():
+        raise ZeroDivisionError("eager")
+
+    with pytest.raises(ZeroDivisionError, match="eager"):
+        DispatchingApp(loader, use_eager_loading=True)
 
 
 def test_locate_app_suppress_raise(test_apps):

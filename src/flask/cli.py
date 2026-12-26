@@ -77,7 +77,7 @@ def find_best_app(script_info, module):
                     " but could not call it without arguments. Use"
                     f" \"FLASK_APP='{module.__name__}:{attr_name}(args)'\""
                     " to specify arguments."
-                )
+                ) from None
 
     raise NoAppException(
         "Failed to find Flask application or factory in module"
@@ -103,10 +103,22 @@ def call_factory(script_info, app_factory, args=None, kwargs=None):
         )
         kwargs["script_info"] = script_info
 
+    if not args and len(sig.parameters) == 1 and "script_info" not in kwargs:
+        first_parameter = next(iter(sig.parameters.values()))
+    else:
+        first_parameter = None
+
     if (
-        not args
-        and len(sig.parameters) == 1
-        and next(iter(sig.parameters.values())).default is inspect.Parameter.empty
+        first_parameter is not None
+        and first_parameter.default is inspect.Parameter.empty
+        # Only a required parameter that can be passed positionally gets
+        # script_info. ``*args``, ``**kwargs``, and keyword-only
+        # parameters are not passed positionally.
+        and first_parameter.kind
+        in (
+            inspect.Parameter.POSITIONAL_ONLY,
+            inspect.Parameter.POSITIONAL_OR_KEYWORD,
+        )
     ):
         warnings.warn(
             "Script info is deprecated and will not be passed as the"
@@ -158,7 +170,7 @@ def find_app_by_string(script_info, module, app_name):
     except SyntaxError:
         raise NoAppException(
             f"Failed to parse {app_name!r} as an attribute name or function call."
-        )
+        ) from None
 
     if isinstance(expr, ast.Name):
         name = expr.id
@@ -181,7 +193,7 @@ def find_app_by_string(script_info, module, app_name):
             # message with the full expression instead.
             raise NoAppException(
                 f"Failed to parse arguments as literal values: {app_name!r}."
-            )
+            ) from None
     else:
         raise NoAppException(
             f"Failed to parse {app_name!r} as an attribute name or function call."
@@ -192,7 +204,7 @@ def find_app_by_string(script_info, module, app_name):
     except AttributeError:
         raise NoAppException(
             f"Failed to find attribute {name!r} in {module.__name__!r}."
-        )
+        ) from None
 
     # If the attribute is a function, call it with any args and kwargs
     # to get the real application.
@@ -207,7 +219,7 @@ def find_app_by_string(script_info, module, app_name):
                 f"The factory {app_name!r} in module"
                 f" {module.__name__!r} could not be called with the"
                 " specified arguments."
-            )
+            ) from None
     else:
         app = attr
 
@@ -261,9 +273,9 @@ def locate_app(script_info, module_name, app_name, raise_if_not_found=True):
             raise NoAppException(
                 f"While importing {module_name!r}, an ImportError was"
                 f" raised:\n\n{traceback.format_exc()}"
-            )
+            ) from None
         elif raise_if_not_found:
-            raise NoAppException(f"Could not import {module_name!r}.")
+            raise NoAppException(f"Could not import {module_name!r}.") from None
         else:
             return
 
@@ -339,7 +351,7 @@ class DispatchingApp:
         exc_info = self._bg_loading_exc_info
         if exc_info is not None:
             self._bg_loading_exc_info = None
-            raise exc_info
+            raise exc_info[1]
 
     def _load_unlocked(self):
         __traceback_hide__ = True  # noqa: F841

@@ -400,3 +400,23 @@ def test_html_method():
 
     result = json.dumps(ObjectWithHTML())
     assert result == '"<p>test</p>"'
+
+
+@pytest.mark.parametrize("value", ["0.1", "1.10", "-3.14159265358979323846", "1E+3"])
+def test_jsonify_decimal(app, client, value):
+    import decimal
+
+    @app.route("/")
+    def index():
+        return flask.jsonify(value=decimal.Decimal(value), plain=1.5)
+
+    rv = client.get("/")
+    # Decimal is serialized as a string so no precision is lost.
+    assert rv.get_json() == {"value": value, "plain": 1.5}
+
+
+def test_dumps_decimal(app, app_ctx):
+    import decimal
+
+    assert json.dumps(decimal.Decimal("0.3")) == '"0.3"'
+    assert json.dumps([decimal.Decimal("1.0"), 2]) == '["1.0", 2]'

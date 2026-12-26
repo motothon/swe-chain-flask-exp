@@ -1,5 +1,45 @@
 .. currentmodule:: flask
 
+Version 2.0.2
+-------------
+
+Unreleased
+
+-   Fix type annotation for ``teardown_*`` methods.
+-   Fix type annotation for ``before_request`` and
+    ``before_app_request`` decorators. A ``before_request`` function
+    may return a response to stop further request handling.
+    ``before_first_request`` functions have their return value
+    ignored and are typed with ``BeforeFirstRequestCallable``.
+-   Fixed the issue where typing requires template global
+    decorators to accept functions with no arguments. Template
+    filters, globals, and tests accept any arguments.
+-   Support View and MethodView instances with async handlers.
+-   Enhance typing of ``app.errorhandler`` decorator so a handler for
+    a specific exception class may annotate its argument with that
+    class.
+-   Fix registering a blueprint twice with differing names. Each
+    named registration gets the blueprint's request hooks and error
+    handlers.
+-   Fix the type of ``static_folder`` to accept ``pathlib.Path``.
+-   Handle ``decimal.Decimal`` in the default JSON encoder by
+    serializing it to a string, which was removed when dropping
+    ``simplejson``.
+-   Correctly handle raising deferred errors in CLI lazy loading,
+    re-raising the original exception instead of a ``TypeError``.
+-   The CLI loader handles ``**kwargs`` in a ``create_app`` function,
+    it is not treated as a single required argument.
+-   Fix the order of ``before_request`` and other callbacks that
+    trigger before the view returns. They are called from the app
+    down to the closest nested blueprint. ``after_request`` and
+    ``teardown_request`` callbacks are called from the closest
+    nested blueprint up to the app. Template context processors and
+    ``url_defaults`` also apply the closest blueprint last, so it
+    takes precedence.
+-   ``NoAppException`` raised while locating the app in the CLI does
+    not chain the internal exception that triggered it.
+
+
 Version 2.0.1
 -------------
 

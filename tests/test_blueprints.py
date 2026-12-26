@@ -1061,7 +1061,7 @@ def test_nested_hooks_and_request_blueprints(app, client):
 
     rv = client.get("/parent/child/de/")
     assert rv.data == b"parent.child|parent.child,parent|/parent/child/en/|p"
-    assert calls == ["child_before", "parent_before"]
+    assert calls == ["parent_before", "child_before"]
 
 
 def test_nested_cli_name_uses_registered_name(app):
@@ -1107,3 +1107,212 @@ def test_blueprint_add_url_rule_provide_automatic_options(app, client):
     assert rv.data == b""
     assert "OPTIONS" in rv.allow
     assert client.options("/manual").data == b"view"
+
+
+def test_nested_callback_order(app, client):
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__)
+    calls = []
+
+    for name, scaffold in (("app", app), ("parent", parent), ("child", child)):
+
+        def make(name):
+            def after(response):
+                calls.append(f"{name}_after")
+                return response
+
+            def teardown(exc):
+                calls.append(f"{name}_teardown")
+
+            def before1():
+                calls.append(f"{name}_before1")
+
+            def before2():
+                calls.append(f"{name}_before2")
+
+            return after, teardown, before1, before2
+
+        after, teardown, before1, before2 = make(name)
+        scaffold.after_request(after)
+        scaffold.teardown_request(teardown)
+        scaffold.before_request(before1)
+        scaffold.before_request(before2)
+
+    @child.route("/")
+    def index():
+        return "index"
+
+    parent.register_blueprint(child, url_prefix="/child")
+    app.register_blueprint(parent, url_prefix="/parent")
+
+    assert client.get("/parent/child/").data == b"index"
+    assert calls == [
+        "app_before1",
+        "app_before2",
+        "parent_before1",
+        "parent_before2",
+        "child_before1",
+        "child_before2",
+        "child_after",
+        "parent_after",
+        "app_after",
+        "child_teardown",
+        "parent_teardown",
+        "app_teardown",
+    ]
+
+
+def test_nested_overrides_most_specific_wins(app, client):
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__)
+
+    @app.url_value_preprocessor
+    def app_values(endpoint, values):
+        flask.g.who = "app"
+
+    @parent.url_value_preprocessor
+    def parent_values(endpoint, values):
+        flask.g.who = "parent"
+
+    @child.url_value_preprocessor
+    def child_values(endpoint, values):
+        flask.g.who = "child"
+
+    @app.before_request
+    def app_before():
+        flask.g.before = "app"
+
+    @parent.before_request
+    def parent_before():
+        flask.g.before = "parent"
+
+    @child.before_request
+    def child_before():
+        flask.g.before = "child"
+
+    @app.context_processor
+    def app_ctx():
+        return {"value": "app", "explicit": "app"}
+
+    @parent.context_processor
+    def parent_ctx():
+        return {"value": "parent", "explicit": "parent"}
+
+    @child.context_processor
+    def child_ctx():
+        return {"value": "child", "explicit": "child"}
+
+    @app.url_defaults
+    def app_defaults(endpoint, values):
+        values["lang"] = "app"
+
+    @parent.url_defaults
+    def parent_defaults(endpoint, values):
+        values["lang"] = "parent"
+
+    @child.url_defaults
+    def child_defaults(endpoint, values):
+        values["lang"] = "child"
+
+    @child.route("/<lang>/")
+    def index(lang):
+        return "|".join(
+            (
+                flask.g.who,
+                flask.g.before,
+                flask.render_template_string(
+                    "{{ value }},{{ explicit }}", explicit="caller"
+                ),
+                flask.url_for(".index"),
+            )
+        )
+
+    parent.register_blueprint(child, url_prefix="/child")
+    app.register_blueprint(parent, url_prefix="/parent")
+
+    rv = client.get("/parent/child/x/")
+    assert rv.data == b"child|child|child,caller|/parent/child/child/"
+
+    # Outside a request, templates and url_for still work and use the
+    # endpoint to find blueprint url_defaults.
+    app.config["SERVER_NAME"] = "localhost"
+
+    with app.app_context():
+        assert flask.render_template_string("{{ value }}") == "app"
+        assert (
+            flask.url_for("parent.child.index")
+            == "http://localhost/parent/child/child/"
+        )
+
+
+def test_nested_before_request_short_circuit(app, client):
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__)
+    calls = []
+
+    @parent.before_request
+    def parent_before():
+        calls.append("parent")
+        return "stopped by parent"
+
+    @child.before_request
+    def child_before():
+        calls.append("child")
+
+    @child.route("/")
+    def index():
+        calls.append("view")
+        return "view"
+
+    parent.register_blueprint(child, url_prefix="/child")
+    app.register_blueprint(parent, url_prefix="/parent")
+
+    assert client.get("/parent/child/").data == b"stopped by parent"
+    assert calls == ["parent"]
+
+
+def test_renamed_registrations_keep_hooks_and_error_handlers(app, client):
+    bp = flask.Blueprint("bp", __name__)
+
+    @bp.before_request
+    def before():
+        flask.g.before = flask.request.blueprint
+
+    @bp.route("/")
+    def index():
+        return flask.g.get("before", "missing")
+
+    @bp.route("/error")
+    def error():
+        flask.abort(403)
+
+    @bp.errorhandler(403)
+    def forbidden(e):
+        return f"handled {flask.request.blueprint}", 403
+
+    app.register_blueprint(bp, url_prefix="/a")
+    app.register_blueprint(bp, url_prefix="/b", name="alt")
+
+    assert client.get("/a/").data == b"bp"
+    assert client.get("/b/").data == b"alt"
+    rv = client.get("/b/error")
+    assert rv.status_code == 403
+    assert rv.data == b"handled alt"
+
+
+def test_blueprint_static_folder_pathlib(app, client):
+    from pathlib import Path
+
+    static = Path(__file__).parent / "static"
+    bp_str = flask.Blueprint("str", __name__, static_folder=str(static))
+    bp_path = flask.Blueprint("path", __name__, static_folder=static)
+    assert bp_path.static_folder == bp_str.static_folder
+    app.register_blueprint(bp_str, url_prefix="/s")
+    app.register_blueprint(bp_path, url_prefix="/p")
+
+    rv_str = client.get("/s/static/index.html")
+    rv_path = client.get("/p/static/index.html")
+    assert rv_path.status_code == 200
+    assert rv_path.data == rv_str.data
+    rv_str.close()
+    rv_path.close()
