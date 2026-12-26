@@ -1631,7 +1631,9 @@ def test_url_processors(app, client):
 
 
 def test_inject_blueprint_url_defaults(app):
-    bp = flask.Blueprint("foo.bar.baz", __name__, template_folder="template")
+    foo = flask.Blueprint("foo", __name__)
+    bar = flask.Blueprint("bar", __name__)
+    bp = flask.Blueprint("baz", __name__, template_folder="template")
 
     @bp.url_defaults
     def bp_defaults(endpoint, values):
@@ -1641,7 +1643,9 @@ def test_inject_blueprint_url_defaults(app):
     def view(page):
         pass
 
-    app.register_blueprint(bp)
+    bar.register_blueprint(bp)
+    foo.register_blueprint(bar)
+    app.register_blueprint(foo)
 
     values = dict()
     app.inject_url_defaults("foo.bar.baz.view", values)

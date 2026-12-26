@@ -36,11 +36,33 @@ ResponseReturnValue = t.Union[
 AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints are named
 AfterRequestCallable = t.Callable[["Response"], "Response"]
 BeforeRequestCallable = t.Callable[[], None]
-ErrorHandlerCallable = t.Callable[[Exception], ResponseReturnValue]
-TeardownCallable = t.Callable[[t.Optional[BaseException]], "Response"]
+ErrorHandlerCallable = t.Callable[[t.Any], ResponseReturnValue]
+ShellContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]
+TeardownCallable = t.Callable[[t.Optional[BaseException]], None]
 TemplateContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]
 TemplateFilterCallable = t.Callable[[t.Any], str]
 TemplateGlobalCallable = t.Callable[[], t.Any]
 TemplateTestCallable = t.Callable[[t.Any], bool]
 URLDefaultCallable = t.Callable[[str, dict], None]
 URLValuePreprocessorCallable = t.Callable[[t.Optional[str], t.Optional[dict]], None]
+
+# Decorators return the function they were given. These type variables
+# keep the decorated function's own type while checking it against the
+# callback shape the decorator expects.
+T_after_request = t.TypeVar("T_after_request", bound=AfterRequestCallable)
+T_before_request = t.TypeVar("T_before_request", bound=BeforeRequestCallable)
+T_error_handler = t.TypeVar("T_error_handler", bound=ErrorHandlerCallable)
+T_shell_context_processor = t.TypeVar(
+    "T_shell_context_processor", bound=ShellContextProcessorCallable
+)
+T_teardown = t.TypeVar("T_teardown", bound=TeardownCallable)
+T_template_context_processor = t.TypeVar(
+    "T_template_context_processor", bound=TemplateContextProcessorCallable
+)
+T_template_filter = t.TypeVar("T_template_filter", bound=TemplateFilterCallable)
+T_template_global = t.TypeVar("T_template_global", bound=TemplateGlobalCallable)
+T_template_test = t.TypeVar("T_template_test", bound=TemplateTestCallable)
+T_url_defaults = t.TypeVar("T_url_defaults", bound=URLDefaultCallable)
+T_url_value_preprocessor = t.TypeVar(
+    "T_url_value_preprocessor", bound=URLValuePreprocessorCallable
+)

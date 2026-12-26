@@ -504,16 +504,27 @@ class TestRoutes:
 need_dotenv = pytest.mark.skipif(dotenv is None, reason="dotenv is not installed")
 
 
+@pytest.fixture
+def dotenv_dir(tmp_path):
+    """A directory with the ``.env`` and ``.flaskenv`` files the dotenv
+    tests load. They are generated because ``.gitignore`` excludes both
+    names, so checked-in copies are easily lost.
+    """
+    (tmp_path / ".env").write_text("FOO=env\nSPAM=1\nEGGS=2\nHAM=火腿\n", "utf-8")
+    (tmp_path / ".flaskenv").write_text("FOO=flaskenv\nBAR=bar\nEGGS=0\n", "utf-8")
+    return str(tmp_path)
+
+
 @need_dotenv
-def test_load_dotenv(monkeypatch):
+def test_load_dotenv(monkeypatch, dotenv_dir):
     # can't use monkeypatch.delitem since the keys don't exist yet
     for item in ("FOO", "BAR", "SPAM", "HAM"):
         monkeypatch._setitem.append((os.environ, item, notset))
 
     monkeypatch.setenv("EGGS", "3")
-    monkeypatch.chdir(test_path)
+    monkeypatch.chdir(dotenv_dir)
     assert load_dotenv()
-    assert os.getcwd() == test_path
+    assert os.getcwd() == dotenv_dir
     # .flaskenv doesn't overwrite .env
     assert os.environ["FOO"] == "env"
     # set only in .flaskenv
@@ -529,12 +540,12 @@ def test_load_dotenv(monkeypatch):
 
 
 @need_dotenv
-def test_dotenv_path(monkeypatch):
+def test_dotenv_path(monkeypatch, dotenv_dir):
     for item in ("FOO", "BAR", "EGGS"):
         monkeypatch._setitem.append((os.environ, item, notset))
 
     cwd = os.getcwd()
-    load_dotenv(os.path.join(test_path, ".flaskenv"))
+    load_dotenv(os.path.join(dotenv_dir, ".flaskenv"))
     assert os.getcwd() == cwd
     assert "FOO" in os.environ
 

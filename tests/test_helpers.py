@@ -98,6 +98,31 @@ class TestSendfile:
         assert rv.data.strip() == b"Hello Subdomain"
         rv.close()
 
+    def test_send_from_directory_filename_deprecated(self, app, req_ctx):
+        app.root_path = os.path.join(
+            os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
+        )
+
+        with pytest.deprecated_call(match="'path'"):
+            rv = flask.send_from_directory("static", filename="hello.txt")
+
+        rv.direct_passthrough = False
+        assert rv.data.strip() == b"Hello Subdomain"
+        rv.close()
+
+    def test_send_from_directory_path_keyword(self, app, req_ctx):
+        app.root_path = os.path.join(
+            os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
+        )
+        rv = flask.send_from_directory("static", path="hello.txt")
+        rv.direct_passthrough = False
+        assert rv.data.strip() == b"Hello Subdomain"
+        rv.close()
+
+    def test_send_from_directory_requires_path(self, app, req_ctx):
+        with pytest.raises(TypeError):
+            flask.send_from_directory("static")
+
 
 class TestUrlFor:
     def test_url_for_with_anchor(self, app, req_ctx):
@@ -235,6 +260,14 @@ class TestStreaming:
         rv = client.get("/?name=World")
         assert rv.data == b"Hello World!"
         assert called == [42]
+
+    @pytest.mark.parametrize("items", [[b"a", b"b"], ["a", "b"]])
+    def test_streaming_with_context_plain_iterator(self, app, client, items):
+        @app.route("/")
+        def index():
+            return flask.Response(flask.stream_with_context(iter(items)))
+
+        assert client.get("/").data == b"ab"
 
     def test_stream_keeps_session(self, app, client):
         @app.route("/")

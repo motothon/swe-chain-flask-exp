@@ -1,0 +1,175 @@
+import ast
+import os
+import subprocess
+import sys
+import typing as t
+
+import pytest
+
+import flask
+from flask.ctx import _AppCtxGlobals
+from flask.scaffold import Scaffold
+
+
+def _hints(obj):
+    return t.get_type_hints(obj, localns={"Response": flask.Response})
+
+
+def _union_args(hint):
+    return set(getattr(hint, "__args__", (hint,)))
+
+
+def test_import_without_typing_noreturn():
+    """Python 3.6.0 lacks typing names added in later releases. Load
+    Flask's dependencies, then re-import Flask's own modules against a
+    ``typing`` module that hides those names.
+    """
+    code = """
+import sys, types, typing
+import flask
+
+for name in [m for m in sys.modules if m == "flask" or m.startswith("flask.")]:
+    del sys.modules[name]
+
+MISSING = {"NoReturn", "Deque", "Counter", "ChainMap", "AsyncGenerator",
+           "OrderedDict", "Protocol", "Literal", "Final", "TypedDict", "ForwardRef"}
+
+class Typing360(types.ModuleType):
+    def __getattr__(self, name):
+        if name in MISSING:
+            raise AttributeError(name)
+        return getattr(typing, name)
+
+sys.modules["typing"] = Typing360("typing")
+import flask
+app = flask.Flask("x")
+app.route("/")(lambda: "ok")
+assert app.test_client().get("/").data == b"ok"
+"""
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [os.path.dirname(os.path.dirname(flask.__file__)), env.get("PYTHONPATH", "")]
+    )
+    subprocess.run([sys.executable, "-c", code], check=True, env=env)
+
+
+def test_top_level_names_explicitly_exported():
+    with open(flask.__file__, encoding="utf-8") as f:
+        tree = ast.parse(f.read())
+
+    imported = [
+        alias
+        for node in tree.body
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for alias in node.names
+    ]
+    assert imported
+    assert [a.name for a in imported if a.asname != a.name] == []
+
+
+def test_g_type_allows_arbitrary_attributes():
+    hint = eval(flask.globals.__annotations__["g"], vars(flask.ctx))
+    assert hint is _AppCtxGlobals
+
+    with flask.Flask(__name__).app_context():
+        flask.g.anything = 1
+        assert flask.g.anything == 1
+
+        with pytest.raises(AttributeError, match="has no attribute 'missing'"):
+            flask.g.missing
+
+
+@pytest.mark.parametrize(
+    "owner, name",
+    [
+        (Scaffold, "before_request"),
+        (Scaffold, "after_request"),
+        (Scaffold, "teardown_request"),
+        (Scaffold, "context_processor"),
+        (Scaffold, "url_value_preprocessor"),
+        (Scaffold, "url_defaults"),
+        (flask.Flask, "before_first_request"),
+        (flask.Flask, "teardown_appcontext"),
+        (flask.Flask, "shell_context_processor"),
+        (flask.Blueprint, "before_app_request"),
+        (flask.Blueprint, "before_app_first_request"),
+        (flask.Blueprint, "after_app_request"),
+        (flask.Blueprint, "teardown_app_request"),
+        (flask.Blueprint, "app_context_processor"),
+        (flask.Blueprint, "app_url_value_preprocessor"),
+        (flask.Blueprint, "app_url_defaults"),
+    ],
+)
+def test_callback_decorators_preserve_type(owner, name):
+    hints = _hints(getattr(owner, name))
+    assert isinstance(hints["f"], t.TypeVar)
+    assert hints["return"] is hints["f"]
+
+
+@pytest.mark.parametrize(
+    "owner, name, args",
+    [
+        (Scaffold, "route", ("/",)),
+        (Scaffold, "get", ("/",)),
+        (Scaffold, "post", ("/",)),
+        (Scaffold, "put", ("/",)),
+        (Scaffold, "delete", ("/",)),
+        (Scaffold, "patch", ("/",)),
+        (Scaffold, "endpoint", ("x",)),
+        (Scaffold, "errorhandler", (404,)),
+        (flask.Flask, "template_filter", ()),
+        (flask.Flask, "template_test", ()),
+        (flask.Flask, "template_global", ()),
+        (flask.Blueprint, "app_template_filter", ()),
+        (flask.Blueprint, "app_template_test", ()),
+        (flask.Blueprint, "app_template_global", ()),
+        (flask.Blueprint, "app_errorhandler", (404,)),
+    ],
+)
+def test_decorator_factories_preserve_type(owner, name, args):
+    ret = _hints(getattr(owner, name))["return"]
+    params, result = ret.__args__[:-1], ret.__args__[-1]
+    assert len(params) == 1
+    assert isinstance(result, t.TypeVar)
+    assert params[0] is result
+
+    def func(*a):
+        pass
+
+    target = flask.Flask(__name__) if owner is not flask.Blueprint else None
+    target = target or flask.Blueprint("bp", __name__)
+    assert getattr(target, name)(*args)(func) is func
+
+
+def test_send_file_hints():
+    hints = _hints(flask.send_file)
+    assert {os.PathLike, str, t.BinaryIO} <= _union_args(hints["path_or_file"])
+    assert type(None) in _union_args(hints["download_name"])
+    assert type(None) in _union_args(hints["attachment_filename"])
+    assert type(None) in _union_args(hints["mimetype"])
+    assert {int, float, type(None)} <= _union_args(hints["last_modified"])
+    max_age = _union_args(hints["max_age"])
+    assert int in max_age and type(None) in max_age
+    assert any(getattr(a, "__origin__", None) is not None for a in max_age)
+
+
+def test_send_from_directory_hints():
+    hints = _hints(flask.send_from_directory)
+    assert {os.PathLike, str} <= _union_args(hints["directory"])
+    assert {os.PathLike, str} <= _union_args(hints["path"])
+    assert type(None) in _union_args(hints["filename"])
+
+
+def test_get_send_file_max_age_accepts_none():
+    hints = _hints(Scaffold.get_send_file_max_age)
+    assert type(None) in _union_args(hints["filename"])
+
+    with flask.Flask(__name__).app_context() as ctx:
+        assert ctx.app.get_send_file_max_age(None) is None
+
+
+def test_stream_with_context_hints():
+    hints = _hints(flask.stream_with_context)
+    arg = _union_args(hints["generator_or_function"])
+    assert t.Iterator[t.AnyStr] in arg
+    assert hints["return"] == t.Iterator[t.AnyStr]

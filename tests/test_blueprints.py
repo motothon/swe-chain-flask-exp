@@ -142,7 +142,11 @@ def test_blueprint_url_defaults(app, client):
         return str(bar)
 
     app.register_blueprint(bp, url_prefix="/1", url_defaults={"bar": 23})
-    app.register_blueprint(bp, url_prefix="/2", url_defaults={"bar": 19})
+
+    # Registering the same blueprint under the same name is deprecated
+    # but keeps working until Flask 2.1.
+    with pytest.warns(UserWarning, match="deprecated"):
+        app.register_blueprint(bp, url_prefix="/2", url_defaults={"bar": 19})
 
     assert client.get("/1/foo").data == b"23/42"
     assert client.get("/2/foo").data == b"19/42"
@@ -253,28 +257,9 @@ def test_templates_list(test_apps):
     assert templates == ["admin/index.html", "frontend/index.html"]
 
 
-def test_dotted_names(app, client):
-    frontend = flask.Blueprint("myapp.frontend", __name__)
-    backend = flask.Blueprint("myapp.backend", __name__)
-
-    @frontend.route("/fe")
-    def frontend_index():
-        return flask.url_for("myapp.backend.backend_index")
-
-    @frontend.route("/fe2")
-    def frontend_page2():
-        return flask.url_for(".frontend_index")
-
-    @backend.route("/be")
-    def backend_index():
-        return flask.url_for("myapp.frontend.frontend_index")
-
-    app.register_blueprint(frontend)
-    app.register_blueprint(backend)
-
-    assert client.get("/fe").data.strip() == b"/be"
-    assert client.get("/fe2").data.strip() == b"/fe"
-    assert client.get("/be").data.strip() == b"/fe"
+def test_dotted_name_not_allowed(app, client):
+    with pytest.raises(ValueError):
+        flask.Blueprint("app.ui", __name__)
 
 
 def test_dotted_names_from_app(app, client):
@@ -353,10 +338,10 @@ def test_route_decorator_custom_endpoint_with_dots(app, client):
         def foo_bar():
             return flask.request.endpoint
 
-    except AssertionError:
+    except ValueError:
         pass
     else:
-        raise AssertionError("expected AssertionError not raised")
+        raise AssertionError("expected ValueError not raised")
 
     try:
 
@@ -364,27 +349,27 @@ def test_route_decorator_custom_endpoint_with_dots(app, client):
         def foo_bar_foo():
             return flask.request.endpoint
 
-    except AssertionError:
+    except ValueError:
         pass
     else:
-        raise AssertionError("expected AssertionError not raised")
+        raise AssertionError("expected ValueError not raised")
 
     def foo_foo_foo():
         pass
 
     pytest.raises(
-        AssertionError,
+        ValueError,
         lambda: bp.add_url_rule("/bar/123", endpoint="bar.123", view_func=foo_foo_foo),
     )
 
     pytest.raises(
-        AssertionError, bp.route("/bar/123", endpoint="bar.123"), lambda: None
+        ValueError, bp.route("/bar/123", endpoint="bar.123"), lambda: None
     )
 
     foo_foo_foo.__name__ = "bar.123"
 
     pytest.raises(
-        AssertionError, lambda: bp.add_url_rule("/bar/123", view_func=foo_foo_foo)
+        ValueError, lambda: bp.add_url_rule("/bar/123", view_func=foo_foo_foo)
     )
 
     bp.add_url_rule(
@@ -899,3 +884,259 @@ def test_nested_blueprint(app, client):
     assert client.get("/parent/no").data == b"Parent no"
     assert client.get("/parent/child/no").data == b"Parent no"
     assert client.get("/parent/child/grandchild/no").data == b"Grandchild no"
+
+
+@pytest.mark.parametrize(
+    "parent_init, child_init, parent_registration, child_registration, url",
+    [
+        ("/parent", "/child", None, None, "/parent/child/"),
+        ("/parent", None, None, "/child", "/parent/child/"),
+        (None, None, "/parent", "/child", "/parent/child/"),
+        ("/other", "/something", "/parent", "/child", "/parent/child/"),
+        (None, "/child", None, None, "/child/"),
+        ("/parent", None, None, None, "/parent/"),
+    ],
+)
+def test_nesting_url_prefixes(
+    app, client, parent_init, child_init, parent_registration, child_registration, url
+):
+    parent = flask.Blueprint("parent", __name__, url_prefix=parent_init)
+    child = flask.Blueprint("child", __name__, url_prefix=child_init)
+
+    @child.route("/")
+    def index():
+        return "index"
+
+    parent.register_blueprint(child, url_prefix=child_registration)
+    app.register_blueprint(parent, url_prefix=parent_registration)
+
+    response = client.get(url)
+    assert response.status_code == 200
+    assert response.data == b"index"
+
+
+def test_nesting_url_prefix_registered_twice(app, client):
+    parent = flask.Blueprint("parent", __name__, url_prefix="/parent")
+    child = flask.Blueprint("child", __name__, url_prefix="/child")
+
+    @child.route("/")
+    def index():
+        return flask.url_for(".index")
+
+    parent.register_blueprint(child)
+    app.register_blueprint(parent)
+    app.register_blueprint(parent, name="alt", url_prefix="/alt")
+
+    assert client.get("/parent/child/").data == b"/parent/child/"
+    assert client.get("/alt/child/").data == b"/alt/child/"
+
+
+def test_blueprint_add_url_rule_provide_automatic_options(app, client):
+    bp = flask.Blueprint("bp", __name__)
+
+    def view():
+        return "view"
+
+    bp.add_url_rule("/off", view_func=view, provide_automatic_options=False)
+    bp.route("/on", endpoint="on")(view)
+    app.register_blueprint(bp)
+
+    assert client.open("/off", method="OPTIONS").status_code == 405
+    assert client.open("/on", method="OPTIONS").status_code == 200
+
+
+def test_blueprint_dotted_view_func_name_rejected(app):
+    bp = flask.Blueprint("bp", __name__)
+
+    def view():
+        pass
+
+    view.__name__ = "a.b"
+
+    with pytest.raises(ValueError):
+        bp.route("/")(view)
+
+
+def test_self_registration(app, client):
+    bp = flask.Blueprint("bp", __name__)
+
+    with pytest.raises(ValueError):
+        bp.register_blueprint(bp)
+
+
+def test_unique_blueprint_names(app, client):
+    bp = flask.Blueprint("bp", __name__)
+    bp2 = flask.Blueprint("bp", __name__)
+
+    app.register_blueprint(bp)
+
+    with pytest.warns(UserWarning, match="deprecated"):
+        app.register_blueprint(bp)  # same bp, same name, warning
+
+    app.register_blueprint(bp, name="again")  # same bp, different name, ok
+
+    with pytest.raises(ValueError):
+        app.register_blueprint(bp2)  # different bp, same name, error
+
+    app.register_blueprint(bp2, name="alt")  # different bp, different name, ok
+
+    assert app.blueprints == {"bp": bp, "again": bp, "alt": bp2}
+
+
+def test_blueprint_registered_twice_url_for_follows_mount(app, client):
+    bp = flask.Blueprint("bp", __name__)
+
+    @bp.route("/")
+    def index():
+        return f"{flask.request.blueprint} {flask.url_for('.index')}"
+
+    app.register_blueprint(bp, url_prefix="/a", name="a")
+    app.register_blueprint(bp, url_prefix="/b", name="b")
+
+    assert client.get("/a/").data == b"a /a/"
+    assert client.get("/b/").data == b"b /b/"
+    with app.test_request_context():
+        assert flask.url_for("a.index") == "/a/"
+        assert flask.url_for("b.index") == "/b/"
+
+
+def test_nested_blueprints_same_local_name(app, client):
+    parent_a = flask.Blueprint("a", __name__)
+    parent_b = flask.Blueprint("b", __name__)
+    child_a = flask.Blueprint("child", __name__)
+    child_b = flask.Blueprint("child", __name__)
+    calls = []
+
+    @child_a.before_request
+    def before_a():
+        calls.append("child_a")
+
+    @child_b.before_request
+    def before_b():
+        calls.append("child_b")
+
+    @child_a.route("/")
+    def index_a():
+        return "a"
+
+    @child_b.route("/")
+    def index_b():
+        return "b"
+
+    parent_a.register_blueprint(child_a, url_prefix="/child")
+    parent_b.register_blueprint(child_b, url_prefix="/child")
+    app.register_blueprint(parent_a, url_prefix="/a")
+    app.register_blueprint(parent_b, url_prefix="/b")
+
+    assert set(app.blueprints) == {"a", "b", "a.child", "b.child"}
+    assert client.get("/a/child/").data == b"a"
+    assert calls == ["child_a"]
+    assert client.get("/b/child/").data == b"b"
+    assert calls == ["child_a", "child_b"]
+
+    with app.test_request_context():
+        assert flask.url_for("a.child.index_a") == "/a/child/"
+        assert flask.url_for("b.child.index_b") == "/b/child/"
+
+
+def test_nested_blueprint_request_metadata_and_hooks(app, client):
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__)
+    calls = []
+
+    @parent.before_request
+    def parent_before():
+        calls.append("parent_before")
+
+    @child.before_request
+    def child_before():
+        calls.append("child_before")
+
+    @parent.after_request
+    def parent_after(response):
+        calls.append("parent_after")
+        return response
+
+    @child.after_request
+    def child_after(response):
+        calls.append("child_after")
+        return response
+
+    @parent.teardown_request
+    def parent_teardown(exc):
+        calls.append("parent_teardown")
+
+    @child.teardown_request
+    def child_teardown(exc):
+        calls.append("child_teardown")
+
+    @parent.context_processor
+    def parent_ctx():
+        return {"p": "p"}
+
+    @child.context_processor
+    def child_ctx():
+        return {"c": "c"}
+
+    @child.url_defaults
+    def child_defaults(endpoint, values):
+        values.setdefault("page", "default")
+
+    @parent.url_value_preprocessor
+    def parent_preprocess(endpoint, values):
+        calls.append(f"parent_preprocess {values['page']}")
+
+    @child.route("/<page>")
+    def index(page):
+        return flask.render_template_string(
+            "{{ c }} {{ p }} {{ request.blueprint }} "
+            "{{ request.blueprints|join(',') }} {{ url_for('.index') }}"
+        )
+
+    parent.register_blueprint(child, url_prefix="/child")
+    app.register_blueprint(parent, url_prefix="/parent")
+
+    rv = client.get("/parent/child/x")
+    assert rv.data == b"c p parent.child parent.child,parent /parent/child/default"
+    assert calls[0] == "parent_preprocess x"
+    assert sorted(calls) == sorted([
+        "parent_preprocess x",
+        "parent_before",
+        "child_before",
+        "child_after",
+        "parent_after",
+        "child_teardown",
+        "parent_teardown",
+    ])
+
+    with app.test_request_context("/parent/child/x"):
+        assert flask.request.blueprints == ["parent.child", "parent"]
+
+    with app.test_request_context("/missing"):
+        assert flask.request.blueprint is None
+        assert flask.request.blueprints == []
+
+
+def test_nested_blueprint_registration_name(app, client):
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__)
+
+    @child.route("/")
+    def index():
+        return flask.request.endpoint
+
+    @parent.cli.command("hello")
+    def parent_hello():
+        pass
+
+    @child.cli.command("hello")
+    def child_hello():
+        pass
+
+    parent.register_blueprint(child, url_prefix="/child")
+    app.register_blueprint(parent, url_prefix="/renamed", name="renamed")
+
+    assert client.get("/renamed/child/").data == b"renamed.child.index"
+    assert set(app.blueprints) == {"renamed", "renamed.child"}
+    assert "renamed" in app.cli.commands
+    assert "renamed.child" in app.cli.commands

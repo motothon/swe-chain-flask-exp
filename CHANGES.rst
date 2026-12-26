@@ -1,5 +1,48 @@
 .. currentmodule:: flask
 
+Version 2.0.1
+-------------
+
+Unreleased
+
+-   Re-add the ``filename`` parameter in ``send_from_directory``. The
+    ``filename`` parameter has been renamed to ``path``, the old name
+    is deprecated.
+-   Fix type annotation compatibility with Python 3.6.0, which has no
+    ``typing.NoReturn``.
+-   Raise a ``ValueError`` if a blueprint name, endpoint name, or view
+    function name contains a dot ``.`` character, instead of an
+    ``AssertionError``. Blueprint ``add_url_rule`` accepts
+    ``provide_automatic_options`` explicitly.
+-   Fix nested blueprint ``url_prefix`` composition, including prefixes
+    set on the ``Blueprint`` instance.
+-   The session is opened before URL matching, so it is available in
+    custom URL converters.
+-   Re-add the deprecated ``Config.from_json`` method, which will be
+    removed in Flask 2.1. Use ``Config.from_file`` instead.
+-   Decorator registration methods preserve the decorated function's
+    type for static type checkers.
+-   Nested blueprints are registered with their dotted name. This allows
+    different blueprints with the same name to be nested at different
+    locations. ``request.blueprints`` lists the current blueprint and
+    its parents.
+-   ``register_blueprint`` takes a ``name`` option to change the
+    (pre-dotted) name the blueprint is registered with. This allows the
+    same blueprint to be registered multiple times with unique names for
+    ``url_for``. Registering a different blueprint with an existing name
+    raises a ``ValueError``. Registering the same blueprint with the same
+    name multiple times is deprecated. Registering a blueprint on itself
+    raises a ``ValueError``.
+-   Mark top-level names as exported so type checking understands
+    imports in user projects.
+-   Fix type annotation for ``g`` and inform mypy that it is a namespace
+    object that has arbitrary attributes.
+-   Fix type annotations for ``send_file``, ``send_from_directory``, and
+    ``get_send_file_max_age``.
+-   Improve type annotation for ``stream_with_context`` to accept any
+    iterator of bytes or str.
+
+
 Version 2.0.0
 -------------
 

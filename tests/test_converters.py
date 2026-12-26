@@ -1,6 +1,7 @@
 from werkzeug.routing import BaseConverter
 
 from flask import has_request_context
+from flask import session
 from flask import url_for
 
 
@@ -38,3 +39,24 @@ def test_context_available(app, client):
         return name
 
     assert client.get("/admin").data == b"admin"
+
+
+def test_session_available_in_converter(app, client):
+    class SessionConverter(BaseConverter):
+        def to_python(self, value):
+            return f"{session.get('user', 'anonymous')}:{value}"
+
+    app.url_map.converters["user"] = SessionConverter
+
+    @app.route("/login")
+    def login():
+        session["user"] = "alice"
+        return ""
+
+    @app.route("/<user:name>")
+    def index(name):
+        return name
+
+    assert client.get("/x").data == b"anonymous:x"
+    client.get("/login")
+    assert client.get("/x").data == b"alice:x"
