@@ -1092,7 +1092,7 @@ def _read_pyproject():
 
 def test_pyproject_dependency_floor():
     pyproject = _read_pyproject()
-    assert '"Werkzeug>=2.3.0"' in pyproject
+    assert '"Werkzeug>=2.3.3"' in pyproject
     assert '"Jinja2>=3.1.2"' in pyproject
     assert '"itsdangerous>=2.1.2"' in pyproject
     assert '"click>=8.1.3"' in pyproject

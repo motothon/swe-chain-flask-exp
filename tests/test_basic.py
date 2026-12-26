@@ -590,6 +590,18 @@ def test_session_vary_cookie(app, client):
     def no_vary_header():
         return ""
 
+    @app.route("/clear")
+    def clear():
+        flask.session.clear()
+        return ""
+
+    @app.route("/clear-vary-header-set")
+    def clear_vary_header_set():
+        response = flask.Response()
+        response.vary.add("Accept-Encoding")
+        flask.session.clear()
+        return response
+
     def expect(path, header_value="Cookie"):
         rv = client.get(path)
 
@@ -607,6 +619,8 @@ def test_session_vary_cookie(app, client):
     expect("/vary-cookie-header-set")
     expect("/vary-header-set", "Accept-Encoding, Accept-Language, Cookie")
     expect("/no-vary-header", None)
+    expect("/clear")
+    expect("/clear-vary-header-set", "Accept-Encoding, Cookie")
 
 
 def test_session_vary_cookie_empty_and_clear(app, client):
@@ -656,12 +670,13 @@ def test_session_vary_cookie_refresh(app, client):
     def untouched():
         return ""
 
-    client.get("/permanent")
+    rv = client.get("/permanent")
+    assert rv.headers.get_all("Vary") == ["Cookie"]
     # The session cookie is refreshed even though the view did not touch
-    # it. The response doesn't depend on the session data, so no Vary.
+    # it. The server updates the cookie, so caches must vary on Cookie.
     rv = client.get("/untouched")
     assert "Set-Cookie" in rv.headers
-    assert "Vary" not in rv.headers
+    assert rv.headers.get_all("Vary") == ["Cookie"]
 
     app.config["SESSION_REFRESH_EACH_REQUEST"] = False
     rv = client.get("/untouched")
