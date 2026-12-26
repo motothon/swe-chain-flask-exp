@@ -520,3 +520,8 @@ def test_dataclass_always_supported(app):
 
     with app.app_context():
         assert flask.json.loads(flask.json.dumps(Point(1, 2))) == {"x": 1, "y": 2}
+
+
+@pytest.mark.parametrize("value", ['{"a": 1}', b'{"a": 1}'])
+def test_loads_str_and_bytes(value):
+    assert flask.json.loads(value) == {"a": 1}
