@@ -631,6 +631,58 @@ def test_session_vary_cookie(app, client):
     expect("/no-vary-header", None)
 
 
+def test_session_vary_cookie_empty_clear_and_refresh(app, client):
+    @app.route("/get")
+    def get():
+        return flask.session.get("test", "missing")
+
+    @app.route("/set")
+    def set_session():
+        flask.session["test"] = "test"
+        return ""
+
+    @app.route("/permanent")
+    def permanent():
+        flask.session["test"] = "test"
+        flask.session.permanent = True
+        return ""
+
+    @app.route("/clear")
+    def clear():
+        flask.session.clear()
+        return ""
+
+    @app.route("/untouched")
+    def untouched():
+        return ""
+
+    def vary(path):
+        return client.get(path).headers.get_all("Vary")
+
+    # reading an empty session still depends on the cookie
+    assert vary("/get") == ["Cookie"]
+    # a request that never touches an empty session does not vary
+    assert vary("/untouched") == []
+
+    # clearing the session removes the cookie and must vary
+    client.get("/set")
+    rv = client.get("/clear")
+    assert "Set-Cookie" in rv.headers
+    assert rv.headers.get_all("Vary") == ["Cookie"]
+
+    # a permanent session refreshed without being accessed must vary
+    client.get("/permanent")
+    rv = client.get("/untouched")
+    assert "Set-Cookie" in rv.headers
+    assert rv.headers.get_all("Vary") == ["Cookie"]
+
+    # with refresh disabled, an untouched session does not vary
+    app.config["SESSION_REFRESH_EACH_REQUEST"] = False
+    rv = client.get("/untouched")
+    assert "Set-Cookie" not in rv.headers
+    assert "Vary" not in rv.headers
+
+
 def test_flashes(app, req_ctx):
     assert not flask.session.modified
     flask.flash("Zap")

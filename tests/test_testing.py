@@ -539,3 +539,38 @@ def test_client_open_override_follow_redirects(app):
         rv = client.get("/redirect", follow_redirects=True)
         assert rv.json["preserved"] is True
         assert flask.request.path == "/target"
+
+
+@pytest.mark.parametrize("new_signature", [True, False])
+def test_session_transaction_werkzeug_23_cookie_api(app, new_signature):
+    """The Werkzeug >= 2.3 cookie API is used when present, supporting
+    both the 2.3.3+ (server_name, path, headers) signature and the
+    2.3.0-2.3.2 (server_name, headers) signature.
+    """
+    client = app.test_client()
+    calls = []
+    client._cookies = {}
+    client._add_cookies_to_wsgi = lambda environ: None
+
+    if new_signature:
+
+        def update(server_name, path, headers):
+            calls.append((server_name, path, list(headers)))
+
+    else:
+
+        def update(server_name, headers):
+            calls.append((server_name, list(headers)))
+
+    client._update_cookies_from_response = update
+
+    with client.session_transaction() as sess:
+        sess["foo"] = "bar"
+
+    assert len(calls) == 1
+    assert calls[0][0] == "localhost"
+    if new_signature:
+        assert calls[0][1] == "/"
+    set_cookie = calls[0][-1]
+    assert len(set_cookie) == 1
+    assert set_cookie[0].startswith("session=")
