@@ -988,6 +988,179 @@ def test_blueprint_renaming(app, client) -> None:
     assert set(app.blueprints) == {"bp", "bp.sub", "alt", "alt.sub"}
 
 
+def test_blueprint_renaming_keeps_callbacks(app, client) -> None:
+    bp = flask.Blueprint("bp", __name__)
+
+    @bp.before_request
+    def before():
+        flask.g.name = flask.request.blueprint
+
+    @bp.after_request
+    def after(response):
+        response.headers["X-BP"] = flask.request.blueprint
+        return response
+
+    @bp.route("/")
+    def index():
+        return flask.g.name
+
+    @bp.route("/fail")
+    def fail():
+        raise KeyError("missing")
+
+    @bp.errorhandler(KeyError)
+    def handle_key_error(e):
+        return f"handled by {flask.request.blueprint}", 400
+
+    app.register_blueprint(bp, url_prefix="/a")
+    app.register_blueprint(bp, url_prefix="/b", name="alt")
+    app.register_blueprint(bp, url_prefix="/c", name="third")
+
+    for prefix, name in (("/a", "bp"), ("/b", "alt"), ("/c", "third")):
+        rv = client.get(f"{prefix}/")
+        assert rv.data == name.encode()
+        assert rv.headers["X-BP"] == name
+        rv = client.get(f"{prefix}/fail")
+        assert rv.status_code == 400
+        assert rv.data == f"handled by {name}".encode()
+
+
+def test_nested_callback_order(app, client) -> None:
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__)
+
+    @app.before_request
+    def app_before1():
+        flask.g.setdefault("seen", []).append("app_1")
+
+    @app.teardown_request
+    def app_teardown1(e=None):
+        if "seen" in flask.g:
+            assert flask.g.seen.pop() == "app_1"
+
+    @app.before_request
+    def app_before2():
+        flask.g.setdefault("seen", []).append("app_2")
+
+    @app.teardown_request
+    def app_teardown2(e=None):
+        if "seen" in flask.g:
+            assert flask.g.seen.pop() == "app_2"
+
+    @app.context_processor
+    def app_ctx():
+        return dict(key="app")
+
+    @parent.before_request
+    def parent_before1():
+        flask.g.setdefault("seen", []).append("parent_1")
+
+    @parent.teardown_request
+    def parent_teardown1(e=None):
+        if "seen" in flask.g:
+            assert flask.g.seen.pop() == "parent_1"
+
+    @parent.before_request
+    def parent_before2():
+        flask.g.setdefault("seen", []).append("parent_2")
+
+    @parent.teardown_request
+    def parent_teardown2(e=None):
+        if "seen" in flask.g:
+            assert flask.g.seen.pop() == "parent_2"
+
+    @parent.context_processor
+    def parent_ctx():
+        return dict(key="parent")
+
+    @child.before_request
+    def child_before1():
+        flask.g.setdefault("seen", []).append("child_1")
+
+    @child.teardown_request
+    def child_teardown1(e=None):
+        if "seen" in flask.g:
+            assert flask.g.seen.pop() == "child_1"
+
+    @child.before_request
+    def child_before2():
+        flask.g.setdefault("seen", []).append("child_2")
+
+    @child.teardown_request
+    def child_teardown2(e=None):
+        if "seen" in flask.g:
+            assert flask.g.seen.pop() == "child_2"
+
+    @child.context_processor
+    def child_ctx():
+        return dict(key="child")
+
+    @child.route("/a")
+    def a():
+        return ", ".join(flask.g.seen)
+
+    @child.route("/b")
+    def b():
+        return flask.render_template_string("{{ key }}")
+
+    parent.register_blueprint(child)
+    app.register_blueprint(parent)
+
+    assert (
+        client.get("/a").data == b"app_1, app_2, parent_1, parent_2, child_1, child_2"
+    )
+    assert client.get("/b").data == b"child"
+
+    # Explicit context values still win over context processors.
+    with app.test_request_context("/b"):
+        assert flask.render_template_string("{{ key }}", key="mine") == "mine"
+
+    # Rendering outside a request still works and uses only app values.
+    with app.app_context():
+        assert flask.render_template_string("{{ key }}") == "app"
+
+
+def test_nested_url_value_preprocessor_order(app, client) -> None:
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__)
+
+    @app.url_value_preprocessor
+    def app_pre(endpoint, values):
+        flask.g.who = "app"
+
+    @parent.url_value_preprocessor
+    def parent_pre(endpoint, values):
+        flask.g.who = "parent"
+
+    @child.url_value_preprocessor
+    def child_pre(endpoint, values):
+        flask.g.who = "child"
+
+    @child.route("/")
+    def index():
+        return flask.g.who
+
+    @parent.url_defaults
+    def parent_defaults(endpoint, values):
+        values["page"] = "parent"
+
+    @child.url_defaults
+    def child_defaults(endpoint, values):
+        values["page"] = "child"
+
+    @child.route("/p/<page>")
+    def page(page):
+        return page
+
+    parent.register_blueprint(child, url_prefix="/c")
+    app.register_blueprint(parent, url_prefix="/p")
+
+    assert client.get("/p/c/").data == b"child"
+
+    with app.test_request_context():
+        assert flask.url_for("parent.child.page") == "/p/c/p/child"
+
+
 def test_nested_same_local_name(app, client) -> None:
     a = flask.Blueprint("a", __name__)
     b = flask.Blueprint("b", __name__)

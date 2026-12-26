@@ -1,5 +1,38 @@
 .. currentmodule:: flask
 
+Version 2.0.2
+-------------
+
+Unreleased
+
+-   Fix type annotation for ``teardown_*`` methods.
+-   Fix type annotation for ``before_request`` and ``before_app_request``
+    decorators. A ``before_request`` function may return a response to
+    stop further request handling.
+-   Fix type annotations for ``before_first_request``, whose return
+    value is ignored.
+-   Fix type annotations for ``template_global``, ``template_filter``,
+    and ``template_test`` decorators, which may take any arguments.
+-   Fix type annotation for ``errorhandler`` decorators, so a handler
+    registered for a specific exception class may accept that type.
+-   Accept ``os.PathLike`` values for ``static_folder``.
+-   Class-based views (``View`` and ``MethodView``) support async
+    handlers.
+-   Fix registering a blueprint multiple times with differing names, so
+    every registration keeps its request hooks and error handlers.
+-   Re-add support for serializing ``decimal.Decimal`` to JSON as a
+    string.
+-   Preserve the original exception when the CLI loads the app lazily,
+    and don't show misleading exception context for ``NoAppException``.
+-   The CLI loads app factories defined as ``create_app(**kwargs)``
+    without passing a positional argument.
+-   Nested blueprint callbacks run in hierarchy order: URL value
+    preprocessors, ``before_request``, URL defaults, and template
+    context processors run from the app to the parent to the child
+    blueprint. ``after_request`` and ``teardown_request`` run from the
+    child out to the app.
+
+
 Version 2.0.1
 -------------
 

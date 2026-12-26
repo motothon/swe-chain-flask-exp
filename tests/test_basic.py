@@ -1458,6 +1458,16 @@ def test_static_folder_with_pathlib_path(app):
     rv.close()
 
 
+def test_static_folder_pathlib_matches_str():
+    from pathlib import Path
+
+    app_path = flask.Flask(__name__, static_folder=Path("static"))
+    app_str = flask.Flask(__name__, static_folder="static")
+    assert app_path.static_folder == app_str.static_folder
+    bp = flask.Blueprint("bp", __name__, static_folder=Path("static"))
+    assert bp.static_folder == app_str.static_folder
+
+
 def test_static_folder_with_ending_slash():
     app = flask.Flask(__name__, static_folder="static/")
 

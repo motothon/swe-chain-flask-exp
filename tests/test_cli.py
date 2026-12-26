@@ -3,6 +3,7 @@
 import os
 import ssl
 import sys
+import time
 import types
 from functools import partial
 from unittest.mock import patch
@@ -16,6 +17,7 @@ from flask import Blueprint
 from flask import current_app
 from flask import Flask
 from flask.cli import AppGroup
+from flask.cli import DispatchingApp
 from flask.cli import dotenv
 from flask.cli import find_best_app
 from flask.cli import FlaskGroup
@@ -80,6 +82,24 @@ def test_find_best_app(test_apps):
     with pytest.deprecated_call(match="Script info"):
         app = find_best_app(script_info, Module)
 
+    assert isinstance(app, Flask)
+    assert app.name == "appname"
+
+    class Module:
+        @staticmethod
+        def create_app(**kwargs):
+            return Flask("appname")
+
+    app = find_best_app(script_info, Module)
+    assert isinstance(app, Flask)
+    assert app.name == "appname"
+
+    class Module:
+        @staticmethod
+        def create_app(*, foo=None):
+            return Flask("appname")
+
+    app = find_best_app(script_info, Module)
     assert isinstance(app, Flask)
     assert app.name == "appname"
 
@@ -237,8 +257,36 @@ def test_locate_app(test_apps, iname, aname, result):
 def test_locate_app_raises(test_apps, iname, aname):
     info = ScriptInfo()
 
-    with pytest.raises(NoAppException):
+    with pytest.raises(NoAppException) as exc_info:
         locate_app(info, iname, aname)
+
+    # The original lookup error is not shown as misleading context.
+    exc = exc_info.value
+    assert exc.__context__ is None or exc.__suppress_context__
+
+
+def test_dispatching_app_lazy_loading_error_preserved():
+    class AppLoadError(Exception):
+        pass
+
+    def loader():
+        raise AppLoadError("failed to load")
+
+    dispatching_app = DispatchingApp(loader, use_eager_loading=False)
+
+    # Wait for the background loading thread to finish.
+    for _ in range(500):
+        if dispatching_app._bg_loading_exc is not None:
+            break
+
+        time.sleep(0.01)
+
+    with pytest.raises(AppLoadError, match="failed to load"):
+        dispatching_app({}, lambda *args: None)
+
+    # The error is only reported once, then loading is retried.
+    with pytest.raises(AppLoadError):
+        dispatching_app({}, lambda *args: None)
 
 
 def test_locate_app_suppress_raise(test_apps):
