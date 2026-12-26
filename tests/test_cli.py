@@ -5,6 +5,7 @@ import ssl
 import sys
 import types
 from functools import partial
+from pathlib import Path
 
 import click
 import pytest
@@ -873,3 +874,25 @@ def test_dispatching_app_lazy_preserves_click_context():
         assert loaded.wait(5)
 
     assert seen["ctx"] is ctx
+
+
+def test_importlib_metadata_requirement():
+    """The backport must be new enough to provide ``EntryPoints.select``
+    on Python < 3.10, otherwise plugin command discovery fails.
+    """
+    import ast
+
+    setup_py = Path(__file__).parent.parent / "setup.py"
+
+    if not setup_py.is_file():
+        pytest.skip("setup.py is not available")
+
+    tree = ast.parse(setup_py.read_text())
+    requires = next(
+        ast.literal_eval(kw.value)
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        for kw in node.keywords
+        if kw.arg == "install_requires"
+    )
+    assert "importlib-metadata>=3.6.0; python_version < '3.10'" in requires

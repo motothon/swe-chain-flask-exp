@@ -1,5 +1,15 @@
 .. currentmodule:: flask
 
+Version 2.1.1
+-------------
+
+Unreleased
+
+-   Set the ``importlib_metadata`` dependency to ``>= 3.6.0`` on
+    Python < 3.10, so CLI plugin command discovery does not fail with
+    a ``TypeError`` when an older backport is installed.
+
+
 Version 2.1.0
 -------------
 
