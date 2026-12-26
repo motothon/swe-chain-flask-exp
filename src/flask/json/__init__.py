@@ -153,15 +153,19 @@ def dump(
 def loads(
     s: t.Union[str, bytes], app: t.Optional["Flask"] = None, **kwargs: t.Any
 ) -> t.Any:
-    """Deserialize an object from a string of JSON.
+    """Deserialize an object from a string or bytes of JSON.
 
     Takes the same arguments as the built-in :func:`json.loads`, with
     some defaults from application configuration.
 
-    :param s: JSON string to deserialize.
+    :param s: JSON string or bytes to deserialize.
     :param app: Use this app's config instead of the active app context
         or defaults.
     :param kwargs: Extra arguments passed to :func:`json.loads`.
+
+    .. versionchanged:: 2.1.2
+        The type annotation reflects that ``s`` may be ``str`` or
+        ``bytes``.
 
     .. versionchanged:: 2.1
         The ``encoding`` argument was removed. The data must be a

@@ -26,6 +26,15 @@ def test_bad_request_debug_message(app, client, debug):
     assert contains == debug
 
 
+@pytest.mark.parametrize("value", ('{"a": [1, "\u00e9"]}', b'{"a": [1, "\xc3\xa9"]}'))
+def test_loads_str_and_bytes(app, value):
+    expect = {"a": [1, "\u00e9"]}
+    assert json.loads(value) == expect
+
+    with app.app_context():
+        assert json.loads(value) == expect
+
+
 def test_json_bad_requests(app, client):
     @app.route("/json", methods=["POST"])
     def return_json():

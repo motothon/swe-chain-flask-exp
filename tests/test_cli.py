@@ -632,7 +632,12 @@ def test_run_cert_path():
     with pytest.raises(click.BadParameter):
         run_command.make_context("run", ["--key", __file__])
 
+    # cert specified first
     ctx = run_command.make_context("run", ["--cert", __file__, "--key", __file__])
+    assert ctx.params["cert"] == (__file__, __file__)
+
+    # key specified first
+    ctx = run_command.make_context("run", ["--key", __file__, "--cert", __file__])
     assert ctx.params["cert"] == (__file__, __file__)
 
 
@@ -651,6 +656,10 @@ def test_run_cert_adhoc(monkeypatch):
     # no key with adhoc
     with pytest.raises(click.BadParameter):
         run_command.make_context("run", ["--cert", "adhoc", "--key", __file__])
+
+    # no key with adhoc, key specified first
+    with pytest.raises(click.BadParameter):
+        run_command.make_context("run", ["--key", __file__, "--cert", "adhoc"])
 
 
 def test_run_cert_import(monkeypatch):
@@ -673,6 +682,9 @@ def test_run_cert_import(monkeypatch):
     # no --key with SSLContext
     with pytest.raises(click.BadParameter):
         run_command.make_context("run", ["--cert", "ssl_context", "--key", __file__])
+
+    with pytest.raises(click.BadParameter):
+        run_command.make_context("run", ["--key", __file__, "--cert", "ssl_context"])
 
 
 def test_run_exclude_patterns():
