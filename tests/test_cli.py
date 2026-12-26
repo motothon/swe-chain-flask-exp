@@ -255,6 +255,28 @@ def test_locate_app_raises(test_apps, iname, aname):
     assert exc.__context__ is None or exc.__suppress_context__
 
 
+@pytest.mark.parametrize(
+    ("args", "expect"), [(["--debug"], True), (["--no-debug"], False), ([], False)]
+)
+def test_run_debug_option(monkeypatch, runner, args, expect):
+    monkeypatch.delenv("FLASK_DEBUG", raising=False)
+    calls = []
+    monkeypatch.setattr(
+        "werkzeug.serving.run_simple", lambda *a, **kw: calls.append(kw)
+    )
+    obj = ScriptInfo(create_app=lambda: Flask("testapp"))
+    result = runner.invoke(run_command, args, obj=obj)
+    assert result.exit_code == 0, result.output
+    assert calls[0]["use_reloader"] is expect
+    assert calls[0]["use_debugger"] is expect
+    assert f"Debug mode: {'on' if expect else 'off'}" in result.output
+
+
+def test_run_help_shows_debug(runner):
+    result = runner.invoke(run_command, ["--help"])
+    assert "--debug / --no-debug" in result.output
+
+
 def test_run_reports_load_error_immediately(monkeypatch, runner):
     calls = []
     monkeypatch.setattr("werkzeug.serving.run_simple", lambda *a, **kw: calls.append(1))

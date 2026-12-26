@@ -100,6 +100,50 @@ def test_no_escaping(app, client):
     ]
 
 
+def test_svg_escaping(app, client):
+    @app.route("/")
+    def index():
+        return flask.render_template("escaping_template.svg", text="<b>&</b>")
+
+    assert client.get("/").data.strip() == (
+        b'<svg xmlns="http://www.w3.org/2000/svg">'
+        b"<text>&lt;b&gt;&amp;&lt;/b&gt;</text></svg>"
+    )
+
+
+@pytest.mark.parametrize(
+    ("filename", "expect"),
+    [
+        ("a.html", True),
+        ("a.htm", True),
+        ("a.xml", True),
+        ("a.xhtml", True),
+        ("a.svg", True),
+        ("a.txt", False),
+        ("a.svg.txt", False),
+        (None, True),
+    ],
+)
+def test_select_jinja_autoescape(app, filename, expect):
+    assert app.select_jinja_autoescape(filename) is expect
+
+
+def test_template_folder_pathlike(tmp_path):
+    from pathlib import Path
+
+    (tmp_path / "tpl").mkdir()
+    (tmp_path / "tpl" / "hello.html").write_text("Hi {{ name }}")
+    app = flask.Flask(__name__, root_path=str(tmp_path), template_folder=Path("tpl"))
+    bp = flask.Blueprint("bp", __name__, template_folder=Path("tpl"))
+    bp.root_path = str(tmp_path)
+    app.register_blueprint(bp)
+
+    with app.test_request_context():
+        assert flask.render_template("hello.html", name="<x>") == "Hi &lt;x&gt;"
+    assert bp.jinja_loader is not None
+    assert "hello.html" in bp.jinja_loader.list_templates()
+
+
 def test_escaping_without_template_filename(app, client, req_ctx):
     assert flask.render_template_string("{{ foo }}", foo="<test>") == "&lt;test&gt;"
     assert flask.render_template("mail.txt", foo="<test>") == "<test> Mail"

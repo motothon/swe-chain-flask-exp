@@ -1,5 +1,14 @@
 .. currentmodule:: flask
 
+Version 2.2.3
+-------------
+
+Unreleased
+
+-   Autoescaping is enabled by default for ``.svg`` template files.
+-   Fix the type of ``template_folder`` to accept ``pathlib.Path``.
+-   Add the ``--debug`` option to the ``flask run`` command.
+
 Version 2.2.2
 -------------
 
