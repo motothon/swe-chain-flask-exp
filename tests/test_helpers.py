@@ -103,11 +103,35 @@ class TestSendfile:
             os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
         )
 
-        with pytest.deprecated_call():
+        with pytest.deprecated_call(match="removed in Flask 2.2"):
             rv = flask.send_from_directory("static", filename="hello.txt")
 
         rv.direct_passthrough = False
         assert rv.data.strip() == b"Hello Subdomain"
+        rv.close()
+
+    @pytest.mark.parametrize(
+        ("old", "new", "value"),
+        [
+            ("attachment_filename", "download_name", "a.txt"),
+            ("cache_timeout", "max_age", 10),
+            ("add_etags", "etag", False),
+        ],
+    )
+    def test_send_file_old_names_deprecated(self, app, req_ctx, old, new, value):
+        with pytest.deprecated_call(match=f"'{new}'.*removed in Flask 2.2"):
+            rv = flask.send_file(
+                io.BytesIO(b"data"), mimetype="text/plain", **{old: value}
+            )
+
+        rv.direct_passthrough = False
+        assert rv.data == b"data"
+
+        if old == "attachment_filename":
+            assert "a.txt" in rv.headers["Content-Disposition"]
+        elif old == "cache_timeout":
+            assert rv.cache_control.max_age == 10
+
         rv.close()
 
     def test_send_from_directory_path_keyword(self, app, req_ctx, recwarn):
@@ -361,3 +385,9 @@ def test_get_root_path_module_file_none(monkeypatch):
     mod.__file__ = None
     monkeypatch.setitem(sys.modules, "flask_test_file_none", mod)
     assert get_root_path("flask_test_file_none") == os.getcwd()
+
+
+def test_removed_helpers():
+    assert not hasattr(flask, "safe_join")
+    assert not hasattr(flask.helpers, "safe_join")
+    assert not hasattr(flask.helpers, "total_seconds")

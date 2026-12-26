@@ -477,3 +477,31 @@ def test_custom_json_classes_passed(app, monkeypatch):
 
     assert captured["dumps"]["cls"] is MyEncoder
     assert captured["loads"]["cls"] is MyDecoder
+
+
+def test_jsonify_dataclass(app, client):
+    from dataclasses import dataclass
+
+    @dataclass
+    class Point:
+        x: int
+        y: int
+
+    @app.route("/")
+    def index():
+        return flask.jsonify(Point(1, 2))
+
+    assert client.get("/").json == {"x": 1, "y": 2}
+    assert flask.json.dumps(Point(3, 4), app=app) == '{"x": 3, "y": 4}'
+
+
+def test_json_encoding_argument_removed(app, app_ctx):
+    with pytest.raises(TypeError):
+        flask.json.dumps("a", encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        flask.json.loads('"a"', encoding="utf-8")
+
+    # UTF-8 bytes are still accepted when loading.
+    assert flask.json.loads('"\u2603"'.encode()) == "\u2603"
+    assert flask.json.load(io.BytesIO('"\u2603"'.encode())) == "\u2603"

@@ -424,16 +424,13 @@ def test_client_pop_all_preserved(app, req_ctx, client):
     assert flask._request_ctx_stack.top is req_ctx
 
 
-def test_as_tuple_deprecated(app, client):
+def test_as_tuple_removed(app, client):
     @app.route("/")
     def index():
         return "Hello"
 
-    with pytest.deprecated_call():
-        environ, response = client.get("/", as_tuple=True)
-
-    assert response.data == b"Hello"
-    assert environ["PATH_INFO"] == "/"
+    with pytest.raises(TypeError):
+        client.get("/", as_tuple=True)
 
 
 def test_response_request_environ(app, client, recwarn):
@@ -445,3 +442,47 @@ def test_response_request_environ(app, client, recwarn):
     assert response.data == b"Hello"
     assert response.request.environ["QUERY_STRING"] == "a=b"
     assert not [w for w in recwarn if "as_tuple" in str(w.message)]
+
+
+def test_custom_client_open_follow_redirects(app):
+    class CustomClient(flask.testing.FlaskClient):
+        def open(self, *args, **kwargs):
+            # Apply defaults for every request, including redirects.
+            headers = kwargs.setdefault("headers", {})
+            headers.setdefault("X-Custom", "custom")
+            return super().open(*args, **kwargs)
+
+    app.test_client_class = CustomClient
+
+    @app.route("/")
+    def index():
+        return flask.redirect("/target")
+
+    @app.route("/target")
+    def target():
+        return f"{flask.request.headers.get('X-Custom')} {flask.request.remote_addr}"
+
+    client = app.test_client()
+    rv = client.get("/", follow_redirects=True)
+    assert rv.data == b"custom 127.0.0.1"
+    assert len(rv.history) == 1
+
+    # preserve_context still applies to redirected requests
+    with client:
+        rv = client.get("/", follow_redirects=True)
+        assert flask.request.path == "/target"
+
+    # A builder, environ, or request may be passed along with kwargs.
+    # The passed object takes precedence over the builder kwargs.
+    builder = EnvironBuilder(app, "/target")
+
+    try:
+        rv = client.open(builder)
+        assert rv.data == b"None 127.0.0.1"
+        client.environ_base["REMOTE_ADDR"] = "127.0.0.2"
+        rv = client.open(builder.get_environ())
+        assert rv.data == b"None 127.0.0.2"
+        rv = client.open(builder.get_request())
+        assert rv.data == b"None 127.0.0.2"
+    finally:
+        builder.close()

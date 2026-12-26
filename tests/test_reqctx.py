@@ -334,3 +334,41 @@ def test_copy_current_request_context_outside_request_context():
 
     with pytest.raises(RuntimeError, match="request context is active"):
         flask.copy_current_request_context(f)
+
+
+def test_request_context_g_deprecated(app):
+    with app.test_request_context() as ctx:
+        flask.g.value = 1
+
+        with pytest.deprecated_call(match="'g' on the request context"):
+            assert ctx.g is flask._app_ctx_stack.top.g
+
+        with pytest.deprecated_call(match="'g' on the request context"):
+            assert ctx.g.value == 1
+
+        new_g = app.app_ctx_globals_class()
+        new_g.value = 2
+
+        with pytest.deprecated_call(match="'g' on the request context"):
+            ctx.g = new_g
+
+        # the existing behavior of replacing g is preserved
+        assert flask.g.value == 2
+        assert flask._app_ctx_stack.top.g is new_g
+
+
+def test_context_manager_exit_without_exception(app):
+    from contextlib import ExitStack
+
+    with ExitStack() as stack:
+        stack.enter_context(app.app_context())
+        stack.enter_context(app.test_request_context("/path"))
+        assert flask.request.path == "/path"
+
+    assert not flask.has_request_context()
+    assert not flask.has_app_context()
+
+    ctx = app.test_request_context()
+    ctx.__enter__()
+    ctx.__exit__(None, None, None)
+    assert not flask.has_request_context()

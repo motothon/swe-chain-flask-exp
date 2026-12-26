@@ -1,6 +1,8 @@
 """Static typing checks for error handlers. Checked by mypy (see the
 ``[mypy]`` section in ``setup.cfg``), not collected by pytest.
 """
+import typing as t
+
 from werkzeug.exceptions import BadRequest
 
 from flask import Flask
@@ -34,3 +36,26 @@ def handle_registered(e: LookupError) -> str:
 
 
 app.register_error_handler(LookupError, handle_registered)
+
+
+class CustomError(Exception):
+    pass
+
+
+@app.errorhandler(CustomError)
+def handle_custom(e: CustomError) -> str:
+    return ""
+
+
+# The same handler can be registered for multiple exceptions, using a
+# union type for the argument.
+@app.errorhandler(KeyError)
+@app.errorhandler(ValueError)
+def handle_multiple(e: t.Union[KeyError, ValueError]) -> str:
+    return ""
+
+
+@app.errorhandler(LookupError)
+@app.errorhandler(TypeError)
+def handle_multiple_base(e: Exception) -> ResponseReturnValue:
+    return "", 500

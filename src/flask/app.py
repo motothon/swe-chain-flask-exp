@@ -1277,7 +1277,7 @@ class Flask(Scaffold):
 
     def _find_error_handler(
         self, e: Exception
-    ) -> t.Optional["ErrorHandlerCallable[Exception]"]:
+    ) -> t.Optional[ErrorHandlerCallable]:
         """Return a registered error handler for an exception in this order:
         blueprint handler for a specific code, app handler for a specific code,
         blueprint handler for an exception class, app handler for an exception
@@ -1473,12 +1473,17 @@ class Flask(Scaffold):
         for non ``GET``, ``HEAD``, or ``OPTIONS`` requests and we're raising
         a different error instead to help debug situations.
 
+        .. versionchanged:: 2.1
+            Don't raise :exc:`~flask.debughelpers.FormDataRoutingRedirect`
+            for 307 or 308 redirects, which preserve the method and body.
+
         :internal:
         """
         if (
             not self.debug
             or not isinstance(request.routing_exception, RequestRedirect)
-            or request.method in ("GET", "HEAD", "OPTIONS")
+            or request.routing_exception.code in {307, 308}
+            or request.method in {"GET", "HEAD", "OPTIONS"}
         ):
             raise request.routing_exception  # type: ignore
 

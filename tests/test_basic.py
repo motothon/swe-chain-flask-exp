@@ -1,6 +1,5 @@
 import gc
 import re
-import sys
 import time
 import uuid
 import weakref
@@ -10,11 +9,13 @@ from threading import Thread
 
 import pytest
 import werkzeug.serving
+import werkzeug.wrappers
 from werkzeug.exceptions import BadRequest
 from werkzeug.exceptions import Forbidden
 from werkzeug.exceptions import NotFound
 from werkzeug.http import parse_date
 from werkzeug.routing import BuildError
+from werkzeug.routing import RequestRedirect
 
 import flask
 
@@ -351,6 +352,71 @@ def test_session_using_session_settings(app, client):
     assert "path=/" in cookie
     assert "secure" in cookie
     assert "samesite" in cookie
+    assert "httponly" not in cookie
+
+
+def test_session_delete_cookie_httponly(app, client):
+    @app.route("/set")
+    def set_session():
+        flask.session["testing"] = 42
+        return ""
+
+    @app.route("/clear")
+    def clear():
+        flask.session.clear()
+        return ""
+
+    @app.route("/read")
+    def read():
+        return str(flask.session.get("testing"))
+
+    rv = client.get("/set")
+    assert "httponly" in rv.headers["set-cookie"].lower()
+
+    rv = client.get("/clear")
+    cookie = rv.headers["set-cookie"].lower()
+    assert "session=;" in cookie
+    assert "httponly" in cookie
+
+    # an unmodified empty session doesn't set or delete the cookie
+    rv = client.get("/read")
+    assert rv.data == b"None"
+    assert "set-cookie" not in rv.headers
+
+
+def test_redirect_location_relative(app, client):
+    @app.route("/")
+    def index():
+        return flask.redirect("/target")
+
+    @app.route("/url_for")
+    def with_url_for():
+        return flask.redirect(flask.url_for("target"))
+
+    @app.route("/absolute")
+    def absolute():
+        return flask.redirect("https://example.com/target")
+
+    @app.route("/target")
+    def target():
+        return "target"
+
+    rv = client.get("/")
+    assert rv.status_code == 302
+    assert rv.headers["Location"] == "/target"
+
+    rv = client.get("/url_for")
+    assert rv.headers["Location"] == "/target"
+
+    rv = client.get("/absolute")
+    assert rv.headers["Location"] == "https://example.com/target"
+
+    rv = client.get("/", follow_redirects=True)
+    assert rv.data == b"target"
+
+    # an explicit response class keeps its own behavior
+    rv = flask.redirect("/target", Response=werkzeug.wrappers.Response)
+    assert rv.autocorrect_location_header
 
 
 def test_session_using_samesite_attribute(app, client):
@@ -1323,7 +1389,6 @@ def test_jsonify_mimetype(app, req_ctx):
     assert rv.mimetype == "application/vnd.api+json"
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 def test_json_dump_dataclass(app, req_ctx):
     from dataclasses import make_dataclass
 
@@ -1448,7 +1513,6 @@ def test_static_url_empty_path_default(app):
     rv.close()
 
 
-@pytest.mark.skipif(sys.version_info < (3, 6), reason="requires Python >= 3.6")
 def test_static_folder_with_pathlib_path(app):
     from pathlib import Path
 
@@ -1733,28 +1797,41 @@ def test_before_first_request_functions_concurrent(app, client):
     assert app.got_first_request
 
 
-def test_routing_redirect_debugging(app, client):
-    app.debug = True
+def test_routing_redirect_debugging(monkeypatch, app, client):
+    app.config["DEBUG"] = True
 
-    @app.route("/foo/", methods=["GET", "POST"])
-    def foo():
-        return "success"
+    @app.route("/user/", methods=["GET", "POST"])
+    def user():
+        return flask.request.form.get("status", "missing")
 
-    with client:
-        with pytest.raises(AssertionError) as e:
-            client.post("/foo", data={})
-        assert "http://localhost/foo/" in str(e.value)
-        assert "Make sure to directly send your POST-request to this URL" in str(
-            e.value
-        )
+    # default redirect code preserves form data
+    rv = client.post("/user", data={"status": "success"}, follow_redirects=True)
+    assert rv.data == b"success"
 
-        rv = client.get("/foo", data={}, follow_redirects=True)
+    # 307 and 308 preserve the method and body, no error
+    for code in (307, 308):
+        monkeypatch.setattr(RequestRedirect, "code", code)
+        rv = client.post("/user", data={"status": "success"}, follow_redirects=True)
         assert rv.data == b"success"
 
-    app.debug = False
-    with client:
-        rv = client.post("/foo", data={}, follow_redirects=True)
-        assert rv.data == b"success"
+    # 301 and 302 raise error
+    for code in (301, 302):
+        monkeypatch.setattr(RequestRedirect, "code", code)
+
+        with client, pytest.raises(AssertionError) as exc_info:
+            client.post("/user", data={"status": "error"}, follow_redirects=True)
+
+        assert "canonical URL 'http://localhost/user/'" in str(exc_info.value)
+
+        # GET requests are not affected
+        rv = client.get("/user", follow_redirects=True)
+        assert rv.data == b"missing"
+
+    # no error outside of debug mode
+    app.config["DEBUG"] = False
+    monkeypatch.setattr(RequestRedirect, "code", 301)
+    rv = client.post("/user", data={"status": "success"})
+    assert rv.status_code == 301
 
 
 def test_route_decorator_custom_endpoint(app, client):
