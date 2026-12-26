@@ -1,4 +1,5 @@
 import typing as t
+import warnings
 from contextlib import contextmanager
 from copy import copy
 from types import TracebackType
@@ -213,12 +214,20 @@ class FlaskClient(Client):
             finally:
                 builder.close()
 
-        return super().open(  # type: ignore
-            request,
-            as_tuple=as_tuple,
-            buffered=buffered,
-            follow_redirects=follow_redirects,
+        response = super().open(  # type: ignore
+            request, buffered=buffered, follow_redirects=follow_redirects
         )
+
+        if as_tuple:
+            warnings.warn(
+                "'as_tuple' is deprecated and will be removed in Werkzeug 2.1 and"
+                " Flask 2.1. Use 'response.request.environ' instead.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
+            return response.request.environ, response  # type: ignore
+
+        return response
 
     def __enter__(self) -> "FlaskClient":
         if self.preserve_context:

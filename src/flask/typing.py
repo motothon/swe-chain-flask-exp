@@ -37,7 +37,8 @@ AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints a
 AfterRequestCallable = t.Callable[["Response"], "Response"]
 BeforeFirstRequestCallable = t.Callable[[], None]
 BeforeRequestCallable = t.Callable[[], t.Optional[ResponseReturnValue]]
-ErrorHandlerCallable = t.Callable[[t.Any], ResponseReturnValue]
+GenericException = t.TypeVar("GenericException", bound=Exception, contravariant=True)
+ErrorHandlerCallable = t.Callable[[GenericException], ResponseReturnValue]
 ShellContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]
 TeardownCallable = t.Callable[[t.Optional[BaseException]], None]
 TemplateContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]

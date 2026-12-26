@@ -236,15 +236,15 @@ def test_template_global_called_with_arguments(app):
 )
 def test_error_handler_typing_keeps_exception_type(owner, name):
     from flask.typing import ErrorHandlerCallable
+    from flask.typing import GenericException
 
-    # The accepted handler shape takes any argument, so a handler typed
-    # for a specific exception class is valid, and decorating it returns
-    # that same type.
-    assert ErrorHandlerCallable.__args__[0] is t.Any
+    # The accepted handler shape is generic over the exception class, so
+    # a handler typed for a specific exception class is valid, and
+    # decorating it returns that same type.
+    assert ErrorHandlerCallable.__args__[0] is GenericException
     ret = _hints(getattr(owner, name))["return"]
     assert ret.__args__[0] is ret.__args__[-1]
     assert ret.__args__[-1].__bound__ == ErrorHandlerCallable
-    assert Scaffold.register_error_handler.__annotations__["f"] is ErrorHandlerCallable
 
 
 def test_error_handler_registration_behavior_unchanged(app, client):
@@ -288,3 +288,37 @@ def test_static_folder_pathlike_matches_string(app):
 
     bp = flask.Blueprint("bp", __name__, static_folder=pathlib.Path("static"))
     assert bp.static_folder == os.path.join(root, "static")
+
+
+def test_register_error_handler_typing_accepts_exception_type():
+    from flask.typing import GenericException
+
+    from werkzeug.datastructures import Headers
+
+    hints = t.get_type_hints(
+        Scaffold.register_error_handler,
+        localns={
+            "Response": flask.Response,
+            "Headers": Headers,
+            "WSGIApplication": t.Any,
+        },
+    )
+    assert GenericException in hints["f"].__parameters__
+    assert t.Type[GenericException] in _union_args(hints["code_or_exception"])
+    assert int in _union_args(hints["code_or_exception"])
+    assert issubclass(GenericException.__bound__, Exception)
+
+    class MyError(Exception):
+        pass
+
+    def handler(e: MyError) -> str:
+        return "handled"
+
+    app = flask.Flask(__name__)
+    app.register_error_handler(MyError, handler)
+
+    @app.route("/")
+    def index():
+        raise MyError()
+
+    assert app.test_client().get("/").data == b"handled"

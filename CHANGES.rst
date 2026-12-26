@@ -1,5 +1,28 @@
 .. currentmodule:: flask
 
+Version 2.0.3
+-------------
+
+Unreleased
+
+-   The test client's ``as_tuple`` parameter is deprecated and will be
+    removed in Werkzeug 2.1. It is now also deprecated in Flask, to be
+    removed in Flask 2.1, while remaining compatible with both in 2.0.x.
+    Use ``response.request.environ`` instead.
+-   The CLI keeps showing the traceback when importing the app raises
+    an ``ImportError`` inside the app or its dependencies, distinct from
+    the app module not being found.
+-   ``copy_current_request_context`` and ``after_this_request`` raise a
+    clear ``RuntimeError`` when used outside a request context.
+-   Fix type annotation for ``errorhandler`` and
+    ``register_error_handler``, the handler is generic over the
+    exception class it is registered for.
+-   Don't pass a no-op ``cls`` to the standard library ``json``
+    functions when the app or blueprint hasn't customized the JSON
+    encoder or decoder. This is faster on PyPy.
+-   ``get_root_path`` handles a module whose ``__file__`` is ``None``.
+
+
 Version 2.0.2
 -------------
 

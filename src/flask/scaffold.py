@@ -22,6 +22,8 @@ from .typing import AfterRequestCallable
 from .typing import AppOrBlueprintKey
 from .typing import BeforeRequestCallable
 from .typing import ErrorHandlerCallable
+from .typing import GenericException
+from .typing import ResponseReturnValue
 from .typing import T_after_request
 from .typing import T_before_request
 from .typing import T_error_handler
@@ -692,8 +694,8 @@ class Scaffold:
     @setupmethod
     def register_error_handler(
         self,
-        code_or_exception: t.Union[t.Type[Exception], int],
-        f: ErrorHandlerCallable,
+        code_or_exception: t.Union[t.Type[GenericException], int],
+        f: t.Callable[[GenericException], ResponseReturnValue],
     ) -> None:
         """Alternative error attach function to the :meth:`errorhandler`
         decorator that is more straightforward to use for non decorator

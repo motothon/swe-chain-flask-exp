@@ -318,3 +318,13 @@ def test_normal_environ_completes():
 
     response = app.test_client().get("/", headers={"host": "xn--on-0ia.com"})
     assert response.status_code == 200
+
+
+def test_copy_current_request_context_outside_request():
+    with pytest.raises(RuntimeError, match="'copy_current_request_context'"):
+        flask.copy_current_request_context(lambda: None)
+
+
+def test_after_this_request_outside_request():
+    with pytest.raises(RuntimeError, match="'after_this_request'"):
+        flask.after_this_request(lambda response: response)

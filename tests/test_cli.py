@@ -337,6 +337,29 @@ def test_locate_app_suppress_raise(test_apps):
         locate_app(info, "cliapp.importerrorapp", None, raise_if_not_found=False)
 
 
+def test_locate_app_inner_import_error_shows_traceback(test_apps):
+    info = ScriptInfo()
+
+    with pytest.raises(NoAppException) as excinfo:
+        locate_app(info, "cliapp.missingimportapp", None)
+
+    message = str(excinfo.value)
+    assert "While importing 'cliapp.missingimportapp'" in message
+    assert "Traceback" in message
+    assert "flask_missing_dependency_xyz" in message
+
+
+def test_locate_app_missing_module_has_no_traceback(test_apps):
+    info = ScriptInfo()
+
+    with pytest.raises(NoAppException) as excinfo:
+        locate_app(info, "cliapp.notamodule", None)
+
+    message = str(excinfo.value)
+    assert "Could not import 'cliapp.notamodule'." in message
+    assert "Traceback" not in message
+
+
 def test_get_version(test_apps, capsys):
     from flask import __version__ as flask_version
     from werkzeug import __version__ as werkzeug_version

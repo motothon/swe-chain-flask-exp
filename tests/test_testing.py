@@ -1,3 +1,5 @@
+import warnings
+
 import click
 import pytest
 import werkzeug
@@ -70,6 +72,38 @@ def test_environ_base_modified(app, client, app_ctx):
     rv = client.get("/")
     assert rv.data == b"0.0.0.1"
     assert flask.g.user_agent == "Bar"
+
+
+def test_client_open_as_tuple_deprecated(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    with pytest.deprecated_call() as record:
+        environ, rv = client.get("/", as_tuple=True)
+
+    assert len(record) == 1
+    assert record[0].filename == __file__
+    assert "Flask 2.1" in str(record[0].message)
+    assert rv.data == b"ok"
+    assert environ is rv.request.environ
+
+
+def test_client_open_request_environ(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    client.environ_base["REMOTE_ADDR"] = "0.0.0.3"
+    client.environ_base["HTTP_USER_AGENT"] = "Baz"
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        rv = client.get("/")
+
+    assert rv.data == b"ok"
+    assert rv.request.environ["REMOTE_ADDR"] == "0.0.0.3"
+    assert rv.request.environ["HTTP_USER_AGENT"] == "Baz"
 
 
 def test_client_open_environ(app, client, request):

@@ -414,3 +414,64 @@ def test_jsonify_decimal(app, client):
         assert flask.json.dumps(Decimal("3.14159265358979323846")) == (
             '"3.14159265358979323846"'
         )
+
+
+def _record_kwargs(monkeypatch, name):
+    calls = []
+    original = getattr(flask.json._json, name)
+
+    def wrapper(*args, **kwargs):
+        calls.append(kwargs)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(flask.json._json, name, wrapper)
+    return calls
+
+
+def test_default_loads_skips_noop_decoder(app, monkeypatch):
+    calls = _record_kwargs(monkeypatch, "loads")
+
+    with app.app_context():
+        assert flask.json.loads('{"a": 1}') == {"a": 1}
+
+    assert flask.json.loads('{"b": 2}') == {"b": 2}
+    assert len(calls) == 2
+    assert all("cls" not in kwargs for kwargs in calls)
+
+
+def test_custom_decoder_still_passed(app, monkeypatch):
+    class MyDecoder(flask.json.JSONDecoder):
+        def __init__(self, *args, **kwargs):
+            kwargs.setdefault("object_hook", lambda obj: {"hooked": True})
+            super().__init__(*args, **kwargs)
+
+    app.json_decoder = MyDecoder
+    calls = _record_kwargs(monkeypatch, "loads")
+
+    with app.app_context():
+        assert flask.json.loads('{"a": 1}') == {"hooked": True}
+
+    assert calls[0]["cls"] is MyDecoder
+
+
+def test_stdlib_encoder_skips_cls(app, monkeypatch):
+    import json as stdlib_json
+
+    app.json_encoder = stdlib_json.JSONEncoder
+    calls = _record_kwargs(monkeypatch, "dumps")
+
+    with app.app_context():
+        assert flask.json.dumps({"a": 1}) == '{"a": 1}'
+
+    assert "cls" not in calls[0]
+
+
+def test_default_encoder_still_passed(app, monkeypatch):
+    calls = _record_kwargs(monkeypatch, "dumps")
+
+    with app.app_context():
+        assert flask.json.dumps({"a": uuid.UUID(int=0)}) == (
+            '{"a": "00000000-0000-0000-0000-000000000000"}'
+        )
+
+    assert calls[0]["cls"] is flask.json.JSONEncoder
