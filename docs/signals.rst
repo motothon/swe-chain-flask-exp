@@ -4,8 +4,13 @@ Signals
 .. versionadded:: 0.6
 
 Starting with Flask 0.6, there is integrated support for signalling in
-Flask.  This support is provided by the excellent `blinker`_ library and
-will gracefully fall back if it is not available.
+Flask.  This support is provided by the excellent `blinker`_ library,
+which is installed with Flask.
+
+.. versionchanged:: 2.3
+    Blinker is a required dependency, signals are always available.
+    Signal receivers may be ``async def`` functions, Flask will call
+    them with :meth:`~flask.Flask.ensure_sync`.
 
 What are signals?  Signals help you decouple applications by sending
 notifications when actions occur elsewhere in the core framework or

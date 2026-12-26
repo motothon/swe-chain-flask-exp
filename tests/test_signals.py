@@ -1,15 +1,6 @@
 import pytest
 
-try:
-    import blinker
-except ImportError:
-    blinker = None
-
 import flask
-
-pytestmark = pytest.mark.skipif(
-    blinker is None, reason="Signals require the blinker library."
-)
 
 
 def test_template_rendered(app, client):
@@ -143,7 +134,10 @@ def test_appcontext_signals():
         with app.test_client() as c:
             rv = c.get("/")
             assert rv.data == b"Hello"
-            assert recorded == ["push"]
+            # The app context is torn down at the end of the request,
+            # even though the client preserves it for inspection.
+            assert recorded == ["push", "pop"]
+
         assert recorded == ["push", "pop"]
     finally:
         flask.appcontext_pushed.disconnect(record_push, app)
@@ -190,7 +184,123 @@ def test_appcontext_tearing_down_signal():
         with app.test_client() as c:
             rv = c.get("/")
             assert rv.status_code == 500
-            assert recorded == []
-        assert recorded == [("tear_down", {"exc": None})]
+            # Teardown runs at the end of the request with the error,
+            # not when the client releases the preserved context.
+            assert len(recorded) == 1
+            assert isinstance(recorded[0][1]["exc"], ZeroDivisionError)
+
+        assert len(recorded) == 1
     finally:
         flask.appcontext_tearing_down.disconnect(record_teardown, app)
+
+
+def test_signals_available_deprecated():
+    with pytest.deprecated_call(match="'signals_available' is deprecated"):
+        assert flask.signals_available is True
+
+    with pytest.deprecated_call(match="'signals_available' attribute is deprecated"):
+        assert flask.signals.signals_available is True
+
+
+def test_async_signal_receivers(app, client):
+    pytest.importorskip("asgiref")
+    app.testing = True
+    app.secret_key = "secret"
+    recorded = []
+
+    @app.route("/")
+    def index():
+        flask.flash("hello", "info")
+        return flask.render_template_string("{{ whiskey }}", whiskey=42)
+
+    @app.route("/error")
+    def error():
+        raise ZeroDivisionError
+
+    async def on_request_started(sender):
+        recorded.append(("request_started", sender))
+
+    async def on_request_finished(sender, response):
+        recorded.append(("request_finished", response.status_code))
+
+    async def on_tearing_down(sender, exc):
+        recorded.append(("request_tearing_down", exc))
+
+    async def on_appcontext_tearing_down(sender, exc):
+        recorded.append(("appcontext_tearing_down", exc))
+
+    async def on_pushed(sender):
+        recorded.append(("appcontext_pushed", sender))
+
+    async def on_popped(sender):
+        recorded.append(("appcontext_popped", sender))
+
+    async def on_before_render(sender, template, context):
+        recorded.append(("before_render_template", context["whiskey"]))
+
+    async def on_rendered(sender, template, context):
+        recorded.append(("template_rendered", context["whiskey"]))
+
+    async def on_flashed(sender, message, category):
+        recorded.append(("message_flashed", message, category))
+
+    async def on_exception(sender, exception):
+        recorded.append(("got_request_exception", type(exception)))
+
+    sync_calls = []
+
+    def sync_receiver(sender, **kwargs):
+        sync_calls.append(sender)
+
+    connections = [
+        (flask.request_started, on_request_started),
+        (flask.request_finished, on_request_finished),
+        (flask.request_tearing_down, on_tearing_down),
+        (flask.appcontext_tearing_down, on_appcontext_tearing_down),
+        (flask.appcontext_pushed, on_pushed),
+        (flask.appcontext_popped, on_popped),
+        (flask.before_render_template, on_before_render),
+        (flask.template_rendered, on_rendered),
+        (flask.message_flashed, on_flashed),
+        (flask.got_request_exception, on_exception),
+        (flask.request_started, sync_receiver),
+    ]
+
+    for signal, receiver in connections:
+        signal.connect(receiver, app)
+
+    try:
+        assert client.get("/").data == b"42"
+
+        with pytest.raises(ZeroDivisionError):
+            client.get("/error")
+    finally:
+        for signal, receiver in connections:
+            signal.disconnect(receiver, app)
+
+    assert ("request_started", app) in recorded
+    assert ("request_finished", 200) in recorded
+    assert ("request_tearing_down", None) in recorded
+    assert ("appcontext_tearing_down", None) in recorded
+    assert ("appcontext_pushed", app) in recorded
+    assert ("appcontext_popped", app) in recorded
+    assert ("before_render_template", 42) in recorded
+    assert ("template_rendered", 42) in recorded
+    assert ("message_flashed", "hello", "info") in recorded
+    assert ("got_request_exception", ZeroDivisionError) in recorded
+    assert sync_calls == [app, app]
+
+
+def test_async_receiver_without_wrapper_raises():
+    signal = flask.signals.Namespace().signal("test-async")
+
+    async def receiver(sender):
+        pass
+
+    signal.connect(receiver)
+
+    with pytest.raises(RuntimeError):
+        signal.send(None)
+
+    rv = signal.send(None, _async_wrapper=lambda f: (lambda sender: "ok"))
+    assert [value for _, value in rv] == ["ok"]

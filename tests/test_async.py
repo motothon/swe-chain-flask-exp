@@ -1,5 +1,4 @@
 import asyncio
-import sys
 
 import pytest
 
@@ -56,7 +55,6 @@ def _async_app():
     return app
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 @pytest.mark.parametrize("path", ["/", "/home", "/bp/"])
 def test_async_route(path, async_app):
     test_client = async_app.test_client()
@@ -66,7 +64,6 @@ def test_async_route(path, async_app):
     assert b"POST" in response.get_data()
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 @pytest.mark.parametrize("path", ["/error", "/bp/error"])
 def test_async_error_handler(path, async_app):
     test_client = async_app.test_client()
@@ -74,9 +71,7 @@ def test_async_error_handler(path, async_app):
     assert response.status_code == 412
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 def test_async_before_after_request():
-    app_first_called = False
     app_before_called = False
     app_after_called = False
     bp_before_called = False
@@ -87,11 +82,6 @@ def test_async_before_after_request():
     @app.route("/")
     def index():
         return ""
-
-    @app.before_first_request
-    async def before_first():
-        nonlocal app_first_called
-        app_first_called = True
 
     @app.before_request
     async def before():
@@ -125,16 +115,54 @@ def test_async_before_after_request():
 
     test_client = app.test_client()
     test_client.get("/")
-    assert app_first_called
     assert app_before_called
     assert app_after_called
     test_client.get("/bp/")
     assert bp_before_called
     assert bp_after_called
 
+def test_async_class_based_views():
+    from flask.views import MethodView
+    from flask.views import View
 
-@pytest.mark.skipif(sys.version_info >= (3, 7), reason="should only raise Python < 3.7")
-def test_async_runtime_error():
     app = Flask(__name__)
-    with pytest.raises(RuntimeError):
-        app.async_to_sync(None)
+
+    class AsyncView(View):
+        methods = ["GET", "POST"]
+
+        async def dispatch_request(self):
+            await asyncio.sleep(0)
+            return f"view {request.method}"
+
+    class AsyncMethodView(MethodView):
+        async def get(self):
+            await asyncio.sleep(0)
+            return "method get"
+
+        async def post(self):
+            await asyncio.sleep(0)
+            return "method post"
+
+    class MixedMethodView(MethodView):
+        def get(self):
+            return "sync get"
+
+        async def post(self):
+            return "async post"
+
+    app.add_url_rule("/view", view_func=AsyncView.as_view("view"))
+    app.add_url_rule("/method", view_func=AsyncMethodView.as_view("method"))
+    app.add_url_rule("/mixed", view_func=MixedMethodView.as_view("mixed"))
+
+    client = app.test_client()
+    assert client.get("/view").data == b"view GET"
+    assert client.post("/view").data == b"view POST"
+    assert client.get("/method").data == b"method get"
+    assert client.post("/method").data == b"method post"
+    # HEAD falls back to the async GET handler.
+    rv = client.head("/method")
+    assert rv.status_code == 200
+    assert rv.data == b""
+    assert client.get("/mixed").data == b"sync get"
+    assert client.post("/mixed").data == b"async post"
+    assert client.delete("/method").status_code == 405

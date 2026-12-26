@@ -1,7 +1,10 @@
 import logging
+from pathlib import Path
 
 import pytest
+from markupsafe import Markup
 import werkzeug.serving
+from jinja2 import DictLoader
 from jinja2 import TemplateNotFound
 
 import flask
@@ -64,7 +67,7 @@ def test_escaping(app, client):
     @app.route("/")
     def index():
         return flask.render_template(
-            "escaping_template.html", text=text, html=flask.Markup(text)
+            "escaping_template.html", text=text, html=Markup(text)
         )
 
     lines = client.get("/").data.splitlines()
@@ -84,7 +87,7 @@ def test_no_escaping(app, client):
     @app.route("/")
     def index():
         return flask.render_template(
-            "non_escaping_template.txt", text=text, html=flask.Markup(text)
+            "non_escaping_template.txt", text=text, html=Markup(text)
         )
 
     lines = client.get("/").data.splitlines()
@@ -103,6 +106,44 @@ def test_no_escaping(app, client):
 def test_escaping_without_template_filename(app, client, req_ctx):
     assert flask.render_template_string("{{ foo }}", foo="<test>") == "&lt;test&gt;"
     assert flask.render_template("mail.txt", foo="<test>") == "<test> Mail"
+
+
+@pytest.mark.parametrize(
+    ("name", "expect"),
+    [
+        ("a.html", True),
+        ("a.htm", True),
+        ("a.xml", True),
+        ("a.xhtml", True),
+        ("a.svg", True),
+        ("a.txt", False),
+        ("a.svg.txt", False),
+        ("a.js", False),
+    ],
+)
+def test_select_jinja_autoescape(app, name, expect):
+    assert app.select_jinja_autoescape(name) is expect
+
+
+def test_svg_template_escaping(app, req_ctx):
+    app.jinja_loader = DictLoader({"image.svg": "<svg>{{ text }}</svg>"})
+    rv = flask.render_template("image.svg", text="<script>&</script>")
+    assert rv == "<svg>&lt;script&gt;&amp;&lt;/script&gt;</svg>"
+
+
+def test_template_folder_pathlike(tmp_path):
+    (tmp_path / "templates").mkdir()
+    (tmp_path / "templates" / "hello.html").write_text("Hello {{ name }}")
+    app = flask.Flask(
+        "pathapp", root_path=str(tmp_path), template_folder=Path("templates")
+    )
+    with app.test_request_context():
+        assert flask.render_template("hello.html", name="<x>") == "Hello &lt;x&gt;"
+
+    bp = flask.Blueprint(
+        "bp", "pathapp", root_path=str(tmp_path), template_folder=Path("templates")
+    )
+    assert bp.jinja_loader is not None
 
 
 def test_macros(app, req_ctx):
@@ -388,11 +429,9 @@ def test_templates_auto_reload_debug_run(app, monkeypatch):
     monkeypatch.setattr(werkzeug.serving, "run_simple", run_simple_mock)
 
     app.run()
-    assert not app.templates_auto_reload
     assert not app.jinja_env.auto_reload
 
     app.run(debug=True)
-    assert app.templates_auto_reload
     assert app.jinja_env.auto_reload
 
 
@@ -441,3 +480,73 @@ def test_custom_jinja_env():
 
     app = CustomFlask(__name__)
     assert isinstance(app.jinja_env, CustomEnvironment)
+
+
+@pytest.mark.parametrize(
+    ("func", "arg"),
+    [
+        (flask.render_template, "simple_template.html"),
+        (flask.render_template_string, "{{ 1 }}"),
+    ],
+)
+def test_render_outside_app_context_has_clear_error(func, arg):
+    with pytest.raises(RuntimeError, match="application context"):
+        func(arg)
+
+
+def test_stream_template(app, client):
+    @app.route("/")
+    def index():
+        flask.g.name = "g"
+        return flask.stream_template("stream_template.html", value=23)
+
+    rv = client.get("/")
+    assert rv.data == b"23 /? g ok"
+
+
+def test_stream_template_is_lazy(app, client):
+    rendered = []
+
+    def record(sender, template, context):
+        rendered.append(template)
+
+    @app.route("/")
+    def index():
+        gen = flask.stream_template_string(
+            "{% for i in items %}{{ i }}{% endfor %}", items=range(3)
+        )
+        assert rendered == []
+        return gen
+
+    flask.template_rendered.connect(record, app)
+
+    try:
+        rv = client.get("/", buffered=False)
+        # Nothing was rendered before the response was consumed.
+        assert rendered == []
+        assert rv.get_data() == b"012"
+        assert len(rendered) == 1
+    finally:
+        flask.template_rendered.disconnect(record, app)
+        rv.close()
+
+
+def test_stream_template_string_keeps_request_context(app, client):
+    @app.route("/")
+    def index():
+        return flask.stream_template_string(
+            "{{ request.args['name'] }} {{ session.get('x', 'none') }} {{ g.y }}",
+        )
+
+    @app.before_request
+    def set_g():
+        flask.g.y = "gy"
+
+    rv = client.get("/?name=flask")
+    assert rv.data == b"flask none gy"
+
+
+def test_stream_template_outside_request(app):
+    with app.app_context():
+        rv = flask.stream_template_string("{{ 1 + 1 }}")
+        assert "".join(rv) == "2"

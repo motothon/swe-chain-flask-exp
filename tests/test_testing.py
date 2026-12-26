@@ -1,12 +1,15 @@
+import importlib.metadata
+
 import click
 import pytest
-import werkzeug
 
 import flask
 from flask import appcontext_popped
 from flask.cli import ScriptInfo
+from flask.globals import _cv_request
 from flask.json import jsonify
 from flask.testing import EnvironBuilder
+from flask.testing import FlaskClient
 from flask.testing import FlaskCliRunner
 
 try:
@@ -50,7 +53,8 @@ def test_environ_base_default(app, client, app_ctx):
 
     rv = client.get("/")
     assert rv.data == b"127.0.0.1"
-    assert flask.g.user_agent == f"werkzeug/{werkzeug.__version__}"
+    werkzeug_version = importlib.metadata.version("werkzeug")
+    assert flask.g.user_agent == f"werkzeug/{werkzeug_version}"
 
 
 def test_environ_base_modified(app, client, app_ctx):
@@ -111,7 +115,7 @@ def test_path_is_url(app):
 
 def test_environbuilder_json_dumps(app):
     """EnvironBuilder.json_dumps() takes settings from the app."""
-    app.config["JSON_AS_ASCII"] = False
+    app.json.ensure_ascii = False
     eb = EnvironBuilder(app, json="\u20ac")
     assert eb.input_stream.read().decode("utf8") == '"\u20ac"'
 
@@ -206,10 +210,34 @@ def test_session_transactions_keep_context(app, client, req_ctx):
 
 def test_session_transaction_needs_cookies(app):
     c = app.test_client(use_cookies=False)
-    with pytest.raises(RuntimeError) as e:
+
+    with pytest.raises(TypeError, match="Cookies are disabled."):
         with c.session_transaction():
             pass
-    assert "cookies" in str(e.value)
+
+
+def test_session_transaction_round_trips_cookie(app, client):
+    @app.route("/get")
+    def get():
+        return str(flask.session.get("value"))
+
+    with client.session_transaction() as sess:
+        sess["value"] = 42
+
+    assert client.get("/get").data == b"42"
+
+    with client.session_transaction() as sess:
+        assert sess["value"] == 42
+
+
+def test_full_url_request_with_query(app, client):
+    @app.route("/action", subdomain="sub")
+    def action():
+        return flask.request.url
+
+    app.config["SERVER_NAME"] = "example.com"
+    rv = client.get("http://sub.example.com/action?a=b%20c")
+    assert rv.data == b"http://sub.example.com/action?a=b%20c"
 
 
 def test_test_client_context_binding(app, client):
@@ -264,16 +292,21 @@ def test_test_client_calls_teardown_handlers(app, client):
     with client:
         assert called == []
         client.get("/")
-        assert called == []
+        # Teardown runs at the end of the request, even though the
+        # context is preserved for inspection.
+        assert called == [None]
+        assert flask.request.path == "/"
+
+    # Releasing the preserved context does not run teardown again.
     assert called == [None]
 
     del called[:]
     with client:
         assert called == []
         client.get("/")
-        assert called == []
-        client.get("/")
         assert called == [None]
+        client.get("/")
+        assert called == [None, None]
     assert called == [None, None]
 
 
@@ -418,7 +451,142 @@ def test_client_pop_all_preserved(app, req_ctx, client):
     # req_ctx fixture pushed an initial context, not marked preserved
     with client:
         # request pushes a second request context, preserved by client
-        client.get("/")
+        rv = client.get("/")
 
+    # close the response, releasing the context held by stream_with_context
+    rv.close()
     # only req_ctx fixture should still be pushed
-    assert flask._request_ctx_stack.top is req_ctx
+    assert _cv_request.get(None) is req_ctx
+
+
+def test_client_as_tuple_removed(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    with pytest.raises(TypeError):
+        client.get("/", as_tuple=True)
+
+
+def test_client_without_as_tuple_does_not_warn(app, client, recwarn):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    rv = client.get("/")
+    assert rv.data == b"ok"
+    assert rv.request.environ["PATH_INFO"] == "/"
+    assert not [w for w in recwarn if issubclass(w.category, DeprecationWarning)]
+
+
+def test_custom_client_open_with_follow_redirects(app):
+    class CustomClient(FlaskClient):
+        def open(self, *args, **kwargs):
+            # Apply default request arguments in one place.
+            kwargs.setdefault("headers", {"X-Custom": "yes"})
+            return super().open(*args, **kwargs)
+
+    app.test_client_class = CustomClient
+
+    @app.route("/")
+    def index():
+        return flask.redirect("/target")
+
+    @app.route("/target")
+    def target():
+        return flask.jsonify(
+            header=flask.request.headers.get("X-Custom"),
+            remote_addr=flask.request.remote_addr,
+        )
+
+    client = app.test_client()
+    rv = client.get("/", follow_redirects=True)
+    assert rv.status_code == 200
+    # The redirected request still has the client's default environ.
+    assert rv.json["remote_addr"] == "127.0.0.1"
+    assert rv.request.path == "/target"
+
+    with client:
+        rv = client.get("/", follow_redirects=True)
+        assert flask.request.path == "/target"
+
+    assert rv.status_code == 200
+
+
+def test_client_open_builder_with_extra_kwargs(app, client):
+    @app.route("/")
+    def index():
+        return flask.request.remote_addr
+
+    builder = EnvironBuilder(app, "/")
+
+    try:
+        # Extra keyword arguments don't break passing a builder.
+        rv = client.open(builder, headers={"X-Ignored": "1"})
+    finally:
+        builder.close()
+
+    assert rv.data == b"127.0.0.1"
+
+
+def test_client_preserves_context_on_exception(app, client):
+    @app.route("/fail")
+    def fail():
+        flask.g.value = "set"
+        raise ZeroDivisionError
+
+    with client:
+        with pytest.raises(ZeroDivisionError):
+            client.get("/fail")
+
+        # The context is still available for inspection after the error.
+        assert flask.request.path == "/fail"
+        assert flask.g.value == "set"
+
+    assert not flask.request
+
+
+@pytest.mark.parametrize("new_signature", [True, False])
+def test_session_transaction_werkzeug_23_cookie_api(app, new_signature):
+    """Simulate the Werkzeug >= 2.3 cookie interface (``_cookies`` and
+    helper methods) to check session transactions use it."""
+    from flask.testing import FlaskClient
+
+    calls = {}
+
+    class NewApiClient(FlaskClient):
+        def __init__(self, *args, **kwargs):
+            super().__init__(*args, **kwargs)
+            self._cookies = {}
+
+        def _add_cookies_to_wsgi(self, environ):
+            calls["add"] = environ.get("SERVER_NAME")
+
+        if new_signature:
+
+            def _update_cookies_from_response(self, server_name, path, headers):
+                calls["update"] = (server_name, path, headers)
+
+        else:
+
+            def _update_cookies_from_response(self, server_name, headers):
+                calls["update"] = (server_name, headers)
+
+    client = NewApiClient(app, app.response_class)
+
+    with client.session_transaction() as sess:
+        sess["value"] = 42
+
+    assert calls["add"] == "localhost"
+    server_name, *rest = calls["update"]
+    assert server_name == "localhost"
+    assert any(h.startswith("session=") for h in rest[-1])
+
+    if new_signature:
+        assert rest[0] == "/"
+
+    client._cookies = None
+
+    with pytest.raises(TypeError, match="Cookies are disabled."):
+        with client.session_transaction():
+            pass

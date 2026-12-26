@@ -240,3 +240,65 @@ def test_remove_method_from_parent(app, client):
     assert client.get("/").data == b"GET"
     assert client.post("/").status_code == 405
     assert sorted(View.methods) == ["GET"]
+
+
+def test_init_once(app, client):
+    n = 0
+
+    class CountInit(flask.views.View):
+        init_every_request = False
+
+        def __init__(self):
+            nonlocal n
+            n += 1
+
+        def dispatch_request(self):
+            return str(n)
+
+    app.add_url_rule("/", view_func=CountInit.as_view("index"))
+    assert n == 1
+    assert client.get("/").data == b"1"
+    assert client.get("/").data == b"1"
+
+
+def test_init_every_request_default(app, client):
+    n = 0
+
+    class CountInit(flask.views.View):
+        def __init__(self):
+            nonlocal n
+            n += 1
+
+        def dispatch_request(self):
+            return str(n)
+
+    assert CountInit.init_every_request is True
+    app.add_url_rule("/", view_func=CountInit.as_view("index"))
+    assert n == 0
+    assert client.get("/").data == b"1"
+    assert client.get("/").data == b"2"
+
+
+def test_init_once_method_view(app, client):
+    instances = []
+
+    class ItemAPI(flask.views.MethodView):
+        init_every_request = False
+
+        def __init__(self, prefix):
+            self.prefix = prefix
+            instances.append(self)
+
+        def get(self, id):
+            return f"{self.prefix} get {id}"
+
+        def post(self, id):
+            return f"{self.prefix} post {id}"
+
+    app.add_url_rule("/<int:id>", view_func=ItemAPI.as_view("item", "x"))
+    assert client.get("/1").data == b"x get 1"
+    assert client.post("/2").data == b"x post 2"
+    # Methods and routing are unchanged by reusing the instance.
+    assert client.put("/3").status_code == 405
+    assert sorted(ItemAPI.methods) == ["GET", "POST"]
+    assert len(instances) == 1

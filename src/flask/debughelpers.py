@@ -1,10 +1,8 @@
-import os
 import typing as t
-from warnings import warn
 
 from .app import Flask
 from .blueprints import Blueprint
-from .globals import _request_ctx_stack
+from .globals import _cv_request
 
 
 class UnexpectedUnicodeError(AssertionError, UnicodeError):
@@ -44,6 +42,10 @@ class FormDataRoutingRedirect(AssertionError):
     """This exception is raised by Flask in debug mode if it detects a
     redirect caused by the routing system when the request method is not
     GET, HEAD or OPTIONS.  Reasoning: form data will be dropped.
+
+    .. versionchanged:: 2.1
+        Not raised for 307 and 308 redirects, which preserve the request
+        method and body.
     """
 
     def __init__(self, request):
@@ -115,7 +117,7 @@ def explain_template_loading_attempts(app: Flask, template, attempts) -> None:
     info = [f"Locating template {template!r}:"]
     total_found = 0
     blueprint = None
-    reqctx = _request_ctx_stack.top
+    reqctx = _cv_request.get(None)
     if reqctx is not None and reqctx.request.blueprint is not None:
         blueprint = reqctx.request.blueprint
 
@@ -156,16 +158,3 @@ def explain_template_loading_attempts(app: Flask, template, attempts) -> None:
         info.append("  See https://flask.palletsprojects.com/blueprints/#templates")
 
     app.logger.info("\n".join(info))
-
-
-def explain_ignored_app_run() -> None:
-    if os.environ.get("WERKZEUG_RUN_MAIN") != "true":
-        warn(
-            Warning(
-                "Silently ignoring app.run() because the application is"
-                " run from the flask command line executable. Consider"
-                ' putting app.run() behind an if __name__ == "__main__"'
-                " guard to silence this warning."
-            ),
-            stacklevel=3,
-        )

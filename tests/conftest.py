@@ -1,5 +1,6 @@
 import os
-import pkgutil
+import copy
+import importlib.util
 import sys
 import textwrap
 
@@ -8,6 +9,7 @@ from _pytest import monkeypatch
 
 import flask
 from flask import Flask as _Flask
+from flask.globals import request_ctx
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -91,14 +93,16 @@ def leak_detector():
     # make sure we're not leaking a request context since we are
     # testing flask internally in debug mode in a few cases
     leaks = []
-    while flask._request_ctx_stack.top is not None:
-        leaks.append(flask._request_ctx_stack.pop())
+    while request_ctx:
+        leaks.append(request_ctx._get_current_object())
+        request_ctx.pop()
     assert leaks == []
 
 
 @pytest.fixture(params=(True, False))
 def limit_loader(request, monkeypatch):
-    """Patch pkgutil.get_loader to give loader without get_filename or archive.
+    """Patch importlib.util.find_spec to give a spec whose loader has
+    neither get_filename nor archive.
 
     This provides for tests where a system has custom loaders, e.g. Google App
     Engine's HardenedModulesHook, which have neither the `get_filename` method
@@ -119,12 +123,18 @@ def limit_loader(request, monkeypatch):
                 raise AttributeError(f"Mocking a loader which does not have {name!r}.")
             return getattr(self.loader, name)
 
-    old_get_loader = pkgutil.get_loader
+    old_find_spec = importlib.util.find_spec
 
-    def get_loader(*args, **kwargs):
-        return LimitedLoader(old_get_loader(*args, **kwargs))
+    def find_spec(*args, **kwargs):
+        spec = old_find_spec(*args, **kwargs)
 
-    monkeypatch.setattr(pkgutil, "get_loader", get_loader)
+        if spec is not None and spec.loader is not None:
+            spec = copy.copy(spec)
+            spec.loader = LimitedLoader(spec.loader)
+
+        return spec
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
 
 
 @pytest.fixture
