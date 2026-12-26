@@ -603,3 +603,49 @@ def test_stream_with_context_separate_from_client_preserve(app, client):
     assert rv.get_data() == b"x"
     assert calls == ["1"]
     assert not flask.request
+
+
+class _Werkzeug23CookieClient(FlaskClient):
+    """Mimics the private cookie API of Werkzeug >= 2.3, without a cookie jar."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._cookies = {}
+
+    def _add_cookies_to_wsgi(self, environ):
+        if self._cookies:
+            environ["HTTP_COOKIE"] = "; ".join(
+                f"{k}={v}" for k, v in self._cookies.items()
+            )
+
+    def _store(self, headers):
+        for header in headers:
+            name, _, rest = header.partition("=")
+            self._cookies[name] = rest.partition(";")[0]
+
+
+class _Werkzeug230Client(_Werkzeug23CookieClient):
+    def _update_cookies_from_response(self, server_name, headers):
+        self._store(headers)
+
+
+class _Werkzeug233Client(_Werkzeug23CookieClient):
+    def _update_cookies_from_response(self, server_name, path, headers):
+        self._store(headers)
+
+
+@pytest.mark.parametrize("client_class", [_Werkzeug230Client, _Werkzeug233Client])
+def test_session_transaction_werkzeug_23_cookie_api(app, client_class):
+    app.test_client_class = client_class
+    client = app.test_client()
+
+    @app.route("/")
+    def index():
+        return flask.session.get("value", "missing")
+
+    with client.session_transaction() as sess:
+        sess["value"] = "42"
+
+    assert client._cookies
+    with client.session_transaction() as sess:
+        assert sess["value"] == "42"

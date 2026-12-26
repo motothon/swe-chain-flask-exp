@@ -615,6 +615,73 @@ def test_session_vary_cookie(app, client):
     expect("/no-vary-header", None)
 
 
+def test_session_vary_cookie_empty_session(app, client):
+    @app.route("/read")
+    def read():
+        return flask.session.get("missing", "none")
+
+    @app.route("/untouched")
+    def untouched():
+        return ""
+
+    rv = client.get("/read")
+    assert rv.headers.get_all("Vary") == ["Cookie"]
+    assert "Set-Cookie" not in rv.headers
+    rv = client.get("/untouched")
+    assert "Vary" not in rv.headers
+
+
+def test_session_vary_cookie_on_clear(app, client):
+    @app.route("/set")
+    def set_session():
+        flask.session["test"] = "test"
+        return ""
+
+    @app.route("/clear")
+    def clear():
+        flask.session.clear()
+        return ""
+
+    client.get("/set")
+    rv = client.get("/clear")
+    assert "Expires=Thu, 01 Jan 1970" in rv.headers["Set-Cookie"]
+    assert rv.headers.get_all("Vary") == ["Cookie"]
+
+
+def test_session_vary_cookie_on_refresh(app, client):
+    app.config["SESSION_REFRESH_EACH_REQUEST"] = True
+
+    @app.route("/login")
+    def login():
+        flask.session.permanent = True
+        flask.session["user"] = "a"
+        return ""
+
+    @app.route("/untouched")
+    def untouched():
+        return ""
+
+    client.get("/login")
+    rv = client.get("/untouched")
+    assert "session=" in rv.headers["Set-Cookie"]
+    assert rv.headers.get_all("Vary") == ["Cookie"]
+
+
+def test_session_vary_cookie_preserves_existing_vary(app, client):
+    @app.route("/clear")
+    def clear():
+        response = flask.Response()
+        response.vary.add("Accept-Encoding")
+        flask.session.clear()
+        return response
+
+    with client.session_transaction() as sess:
+        sess["test"] = "test"
+
+    rv = client.get("/clear")
+    assert rv.headers["Vary"] == "Accept-Encoding, Cookie"
+
+
 def test_flashes(app, req_ctx):
     assert not flask.session.modified
     flask.flash("Zap")
