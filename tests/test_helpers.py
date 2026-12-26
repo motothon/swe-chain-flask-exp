@@ -349,3 +349,15 @@ class TestHelpers:
 
         with pytest.raises(ValueError):
             app.open_resource("static/index.html", mode)
+
+
+def test_get_root_path_module_file_none(monkeypatch):
+    import sys
+    import types
+
+    from flask.helpers import get_root_path
+
+    mod = types.ModuleType("flask_test_file_none")
+    mod.__file__ = None
+    monkeypatch.setitem(sys.modules, "flask_test_file_none", mod)
+    assert get_root_path("flask_test_file_none") == os.getcwd()

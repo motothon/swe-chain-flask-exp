@@ -422,3 +422,26 @@ def test_client_pop_all_preserved(app, req_ctx, client):
 
     # only req_ctx fixture should still be pushed
     assert flask._request_ctx_stack.top is req_ctx
+
+
+def test_as_tuple_deprecated(app, client):
+    @app.route("/")
+    def index():
+        return "Hello"
+
+    with pytest.deprecated_call():
+        environ, response = client.get("/", as_tuple=True)
+
+    assert response.data == b"Hello"
+    assert environ["PATH_INFO"] == "/"
+
+
+def test_response_request_environ(app, client, recwarn):
+    @app.route("/")
+    def index():
+        return "Hello"
+
+    response = client.get("/?a=b")
+    assert response.data == b"Hello"
+    assert response.request.environ["QUERY_STRING"] == "a=b"
+    assert not [w for w in recwarn if "as_tuple" in str(w.message)]

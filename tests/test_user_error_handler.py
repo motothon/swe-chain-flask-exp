@@ -287,3 +287,26 @@ class TestGenericHandlers:
         assert client.get("/error").data == b"direct KeyError"
         assert client.get("/abort").data == b"direct InternalServerError"
         assert client.get("/not-found").data == b"direct NotFound"
+
+
+def test_error_handler_typing_alias():
+    from flask.typing import ErrorHandlerCallable
+
+    # The alias only has one type parameter, the exception type.
+    assert ErrorHandlerCallable[KeyError] is not None
+    assert ErrorHandlerCallable[KeyError].__args__[0] is KeyError
+
+
+def test_typed_error_handler(app, client):
+    class CustomError(Exception):
+        pass
+
+    @app.errorhandler(CustomError)
+    def handle(e: CustomError) -> str:
+        return f"handled {type(e).__name__}"
+
+    @app.route("/")
+    def index():
+        raise CustomError()
+
+    assert client.get("/").data == b"handled CustomError"

@@ -318,3 +318,19 @@ def test_normal_environ_completes():
 
     response = app.test_client().get("/", headers={"host": "xn--on-0ia.com"})
     assert response.status_code == 200
+
+
+def test_after_this_request_outside_request_context():
+    def f(response):
+        return response
+
+    with pytest.raises(RuntimeError, match="request context is active"):
+        flask.after_this_request(f)
+
+
+def test_copy_current_request_context_outside_request_context():
+    def f():
+        pass
+
+    with pytest.raises(RuntimeError, match="request context is active"):
+        flask.copy_current_request_context(f)

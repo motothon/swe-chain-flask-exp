@@ -414,3 +414,66 @@ def test_html_method():
 
     result = json.dumps(ObjectWithHTML())
     assert result == '"<p>test</p>"'
+
+
+def _capture_json_kwargs(monkeypatch):
+    import json as _json
+
+    captured = {}
+    real_dumps = _json.dumps
+    real_loads = _json.loads
+
+    def dumps(obj, **kwargs):
+        captured["dumps"] = kwargs
+        return real_dumps(obj, **kwargs)
+
+    def loads(s, **kwargs):
+        captured["loads"] = kwargs
+        return real_loads(s, **kwargs)
+
+    monkeypatch.setattr("flask.json._json.dumps", dumps)
+    monkeypatch.setattr("flask.json._json.loads", loads)
+    return captured
+
+
+def test_default_decoder_not_passed(app, monkeypatch):
+    captured = _capture_json_kwargs(monkeypatch)
+
+    with app.app_context():
+        assert flask.json.loads('{"a": 1}') == {"a": 1}
+
+    assert "cls" not in captured["loads"]
+
+    assert flask.json.loads('{"a": 1}') == {"a": 1}
+    assert "cls" not in captured["loads"]
+
+
+def test_stdlib_encoder_not_passed(app, monkeypatch):
+    import json as _json
+
+    captured = _capture_json_kwargs(monkeypatch)
+    app.json_encoder = _json.JSONEncoder
+
+    with app.app_context():
+        assert flask.json.loads(flask.json.dumps({"a": 1})) == {"a": 1}
+
+    assert "cls" not in captured["dumps"]
+
+
+def test_custom_json_classes_passed(app, monkeypatch):
+    captured = _capture_json_kwargs(monkeypatch)
+
+    class MyEncoder(flask.json.JSONEncoder):
+        pass
+
+    class MyDecoder(flask.json.JSONDecoder):
+        pass
+
+    app.json_encoder = MyEncoder
+    app.json_decoder = MyDecoder
+
+    with app.app_context():
+        flask.json.loads(flask.json.dumps({"a": 1}))
+
+    assert captured["dumps"]["cls"] is MyEncoder
+    assert captured["loads"]["cls"] is MyDecoder

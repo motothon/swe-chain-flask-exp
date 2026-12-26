@@ -289,6 +289,40 @@ def test_dispatching_app_lazy_loading_error_preserved():
         dispatching_app({}, lambda *args: None)
 
 
+def test_locate_app_import_error_traceback(test_apps):
+    info = ScriptInfo()
+
+    with pytest.raises(NoAppException) as exc_info:
+        locate_app(info, "cliapp.importerrorapp", None)
+
+    message = exc_info.value.format_message()
+    assert "While importing 'cliapp.importerrorapp'" in message
+    assert "Traceback" in message
+    assert "importerrorapp.py" in message
+    assert "raise ImportError()" in message
+
+
+def test_locate_app_missing_module_no_traceback(test_apps):
+    info = ScriptInfo()
+
+    with pytest.raises(NoAppException) as exc_info:
+        locate_app(info, "cliapp.notamodule", None)
+
+    message = exc_info.value.format_message()
+    assert message == "Could not import 'cliapp.notamodule'."
+    assert "Traceback" not in message
+
+
+def test_cli_shows_import_error_traceback(test_apps, runner):
+    cli = FlaskGroup(create_app=None)
+    result = runner.invoke(
+        cli, ["routes"], env={"FLASK_APP": "cliapp.importerrorapp"}
+    )
+    assert result.exit_code != 0
+    assert "Traceback" in result.output
+    assert "importerrorapp.py" in result.output
+
+
 def test_locate_app_suppress_raise(test_apps):
     info = ScriptInfo()
     app = locate_app(info, "notanapp.py", None, raise_if_not_found=False)
