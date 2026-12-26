@@ -40,7 +40,7 @@ from .templating import render_template_string as render_template_string
 from .templating import stream_template as stream_template
 from .templating import stream_template_string as stream_template_string
 
-__version__ = "2.3.0"
+__version__ = "2.3.1"
 
 
 def __getattr__(name: str) -> t.Any:

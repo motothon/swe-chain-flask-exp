@@ -426,6 +426,18 @@ def test_markupsafe_exports_deprecated():
         from flask import Markup  # noqa: F401
 
 
+def test_deprecated_markup_import_behaves_like_markupsafe():
+    import markupsafe
+
+    with pytest.deprecated_call(match="'flask.Markup' is deprecated"):
+        from flask import Markup
+
+    assert Markup is markupsafe.Markup
+    assert Markup("<b>") == "<b>"
+    assert Markup("<em>%s</em>") % "<x>" == "<em>&lt;x&gt;</em>"
+    assert "Markup" not in flask.__dict__
+
+
 @pytest.mark.parametrize("name", ["_app_ctx_stack", "_request_ctx_stack"])
 def test_ctx_stack_deprecation_mentions_2_4(name):
     with pytest.deprecated_call(match="Flask 2.4"):
