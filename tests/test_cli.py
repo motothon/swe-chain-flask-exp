@@ -497,6 +497,51 @@ class TestRoutes:
         assert result.exit_code == 0
         assert "No routes were registered." in result.output
 
+    def test_no_domain_column_without_domains(self, invoke):
+        output = invoke(["routes"]).output
+        header = output.splitlines()[0].split()
+        assert header == ["Endpoint", "Methods", "Rule"]
+
+    def test_subdomain(self, runner):
+        app = Flask(__name__, static_folder=None)
+        app.add_url_rule("/a", subdomain="a", endpoint="a")
+        app.add_url_rule("/b", subdomain="b", endpoint="b")
+        app.add_url_rule("/c", endpoint="c")
+        cli = FlaskGroup(create_app=lambda: app)
+        result = runner.invoke(cli, ["routes"])
+        assert result.exit_code == 0
+        lines = result.output.splitlines()
+        assert lines[0].split() == ["Endpoint", "Methods", "Subdomain", "Rule"]
+        rows = [line.split() for line in lines[2:]]
+        assert rows == [
+            ["a", "GET", "a", "/a"],
+            ["b", "GET", "b", "/b"],
+            ["c", "GET", "/c"],
+        ]
+        # the domain column is aligned between methods and rule
+        rule_col = lines[0].index("Rule")
+        assert all(line[rule_col:].startswith("/") for line in lines[2:])
+
+        result = runner.invoke(cli, ["routes", "--sort", "domain"])
+        assert result.exit_code == 0
+        endpoints = [line.split()[0] for line in result.output.splitlines()[2:]]
+        assert endpoints == ["c", "a", "b"]
+
+    def test_host(self, runner):
+        app = Flask(__name__, static_folder=None, host_matching=True)
+        app.add_url_rule("/a", host="b.test", endpoint="a")
+        app.add_url_rule("/b", host="a.test", endpoint="b")
+        cli = FlaskGroup(create_app=lambda: app)
+        result = runner.invoke(cli, ["routes"])
+        assert result.exit_code == 0
+        lines = result.output.splitlines()
+        assert lines[0].split() == ["Endpoint", "Methods", "Host", "Rule"]
+        assert "b.test" in lines[2] and "a.test" in lines[3]
+
+        result = runner.invoke(cli, ["routes", "-s", "domain"])
+        endpoints = [line.split()[0] for line in result.output.splitlines()[2:]]
+        assert endpoints == ["b", "a"]
+
 
 need_dotenv = pytest.mark.skipif(
     importlib.util.find_spec("dotenv") is None, reason="dotenv is not installed"
@@ -878,21 +923,15 @@ def test_importlib_metadata_requirement():
     """The backport must be new enough to provide ``EntryPoints.select``
     on Python < 3.10, otherwise plugin command discovery fails.
     """
-    import ast
+    tomli = pytest.importorskip("tomli")
+    pyproject = Path(__file__).parent.parent / "pyproject.toml"
 
-    setup_py = Path(__file__).parent.parent / "setup.py"
+    if not pyproject.is_file():
+        pytest.skip("pyproject.toml is not available")
 
-    if not setup_py.is_file():
-        pytest.skip("setup.py is not available")
+    with open(pyproject, "rb") as f:
+        requires = tomli.load(f)["project"]["dependencies"]
 
-    tree = ast.parse(setup_py.read_text())
-    requires = next(
-        ast.literal_eval(kw.value)
-        for node in ast.walk(tree)
-        if isinstance(node, ast.Call)
-        for kw in node.keywords
-        if kw.arg == "install_requires"
-    )
     assert "importlib-metadata>=3.6.0; python_version < '3.10'" in requires
 
 
@@ -953,7 +992,8 @@ def test_debug_option(runner, args, expect):
         assert result.output == f"{expect} {expect == '1'}\n"
 
 
-def test_env_option_sets_flask_env(runner, monkeypatch):
+def test_env_option_removed(runner, monkeypatch):
+    monkeypatch.delenv("FLASK_ENV", raising=False)
     cli = FlaskGroup(create_app=lambda: Flask("flaskgroup"))
 
     @cli.command()
@@ -961,8 +1001,9 @@ def test_env_option_sets_flask_env(runner, monkeypatch):
         click.echo(os.environ.get("FLASK_ENV"))
 
     result = runner.invoke(cli, ["--env", "development", "test"])
-    assert result.exit_code == 0, result.output
-    assert result.output.endswith("development\n")
+    assert result.exit_code != 0
+    assert "no such option" in result.output.lower()
+    assert "FLASK_ENV" not in os.environ
 
 
 @need_dotenv

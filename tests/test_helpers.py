@@ -7,7 +7,6 @@ import werkzeug.exceptions
 
 import flask
 from flask.helpers import get_debug_flag
-from flask.helpers import get_env
 
 
 class FakePath:
@@ -127,13 +126,8 @@ class TestSendfile:
         assert "x-sendfile" in rv.headers
         rv.close()
 
-        with pytest.deprecated_call(match="USE_X_SENDFILE"):
-            assert app.use_x_sendfile is True
-
-        with pytest.deprecated_call(match="USE_X_SENDFILE"):
-            app.use_x_sendfile = False
-
-        assert app.config["USE_X_SENDFILE"] is False
+        # The deprecated attribute alias was removed in Flask 2.3.
+        assert not hasattr(app, "use_x_sendfile")
 
     def test_removed_helpers(self):
         assert not hasattr(flask.helpers, "safe_join")
@@ -377,35 +371,12 @@ class TestHelpers:
             assert get_debug_flag() == expected_flag
         assert get_debug_flag() == expected_default_flag
 
-    @pytest.mark.parametrize(
-        "env, ref_env, debug",
-        [
-            ("", "production", False),
-            ("production", "production", False),
-            ("development", "development", True),
-            ("other", "other", False),
-        ],
-    )
-    def test_get_env(self, monkeypatch, env, ref_env, debug, capsys):
-        monkeypatch.setenv("FLASK_ENV", env)
-        assert get_debug_flag() == debug
-
-        with pytest.deprecated_call(match="'FLASK_ENV' and 'get_env'"):
-            assert get_env() == ref_env
-
-    def test_get_debug_flag_env_fallback(self, monkeypatch, capsys):
+    def test_flask_env_is_ignored(self, monkeypatch, capsys):
         monkeypatch.setenv("FLASK_ENV", "development")
-        assert get_debug_flag() is True
-        assert "'FLASK_ENV' is deprecated" in capsys.readouterr().err
-
-        # FLASK_DEBUG takes precedence over FLASK_ENV
-        monkeypatch.setenv("FLASK_DEBUG", "0")
-        assert get_debug_flag() is False
-
-        monkeypatch.delenv("FLASK_ENV")
-        monkeypatch.delenv("FLASK_DEBUG")
+        monkeypatch.delenv("FLASK_DEBUG", raising=False)
         assert get_debug_flag() is False
         assert capsys.readouterr().err == ""
+        assert not hasattr(flask.helpers, "get_env")
 
     def test_make_response(self):
         app = flask.Flask(__name__)
@@ -498,3 +469,42 @@ class TestRedirectAbort:
 
         with app.app_context(), pytest.raises(My900Error):
             flask.abort(900)
+
+
+def test_locked_cached_property_deprecated():
+    with pytest.deprecated_call(match="'locked_cached_property' is deprecated"):
+
+        class Example:
+            @flask.helpers.locked_cached_property
+            def value(self):
+                return object()
+
+    obj = Example()
+    # Still caches the computed value.
+    assert obj.value is obj.value
+
+
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [("127.0.0.1", True), ("::1", True), ("localhost", False)],
+)
+def test_is_ip_deprecated(value, expected):
+    with pytest.deprecated_call(match="'is_ip' function is deprecated"):
+        assert flask.helpers.is_ip(value) is expected
+
+
+def test_app_cached_properties_do_not_use_locks():
+    from werkzeug.utils import cached_property
+
+    from flask.helpers import locked_cached_property
+
+    for cls, name in [
+        (flask.Flask, "name"),
+        (flask.Flask, "logger"),
+        (flask.Flask, "jinja_env"),
+        (flask.Blueprint, "jinja_loader"),
+        (flask.Flask, "jinja_loader"),
+    ]:
+        attr = getattr(cls, name)
+        assert isinstance(attr, cached_property)
+        assert not isinstance(attr, locked_cached_property)

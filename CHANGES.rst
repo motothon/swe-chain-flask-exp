@@ -1,5 +1,61 @@
 .. currentmodule:: flask
 
+Version 2.3.0
+-------------
+
+Unreleased
+
+-   Drop support for Python 3.7.
+-   Update minimum requirements to the latest versions: Werkzeug>=2.3.0,
+    Jinja2>=3.1.2, itsdangerous>=2.1.2, click>=8.1.3.
+-   Remove previously deprecated code.
+
+    -   The ``FLASK_ENV`` environment variable, ``ENV`` config key, and
+        ``app.env`` property are removed. The ``flask --env`` option is
+        removed.
+    -   The ``session_cookie_name``, ``send_file_max_age_default``,
+        ``use_x_sendfile``, ``propagate_exceptions``, and
+        ``templates_auto_reload`` properties on ``app`` are removed.
+    -   The ``JSON_AS_ASCII``, ``JSON_SORT_KEYS``,
+        ``JSONIFY_MIMETYPE``, and ``JSONIFY_PRETTYPRINT_REGULAR``
+        config keys are removed.
+    -   The ``app.before_first_request`` and
+        ``bp.before_app_first_request`` decorators are removed.
+    -   ``json_encoder`` and ``json_decoder`` attributes on app and
+        blueprint, and the corresponding ``json.JSONEncoder`` and
+        ``JSONDecoder`` classes, are removed.
+    -   The ``json.htmlsafe_dumps`` and ``htmlsafe_dump`` functions are
+        removed.
+    -   Calling setup methods on blueprints after registration is an
+        error instead of a warning.
+
+-   Importing ``escape`` and ``Markup`` from ``flask`` is deprecated.
+    Import them directly from ``markupsafe`` instead.
+-   The ``signals_available`` attribute is deprecated. Signals are now
+    always available. ``blinker>=1.6.2`` is a required dependency.
+-   The ``got_first_request`` property is deprecated.
+-   The ``locked_cached_property`` decorator is deprecated. Use a lock
+    inside the decorated function if locking is needed.
+-   Signals support ``async`` subscriber functions.
+-   Remove uses of locks that could cause requests to block each other
+    very briefly.
+-   Use modern packaging metadata with ``pyproject.toml`` instead of
+    ``setup.cfg``. The bundled examples are updated as well.
+-   Ensure subdomains are applied with nested blueprints.
+-   ``config.from_file`` can use ``text=False`` to indicate that the
+    parser wants a binary file instead. For example, to load TOML with
+    ``tomllib``.
+-   The ``flask routes`` command shows a ``Subdomain`` or ``Host``
+    column if any routes have one, and can be sorted by domain with
+    ``--sort domain``.
+-   Blueprints cannot be named an empty string.
+-   Session cookies no longer set a domain by default. They are host-only
+    unless ``SESSION_COOKIE_DOMAIN`` is set. ``SERVER_NAME`` is no
+    longer used as a fallback, and the localhost and IP address warnings
+    are removed. ``helpers.is_ip`` is deprecated.
+-   ``Vary: Cookie`` is only added when the session is accessed.
+
+
 Version 2.2.5
 -------------
 

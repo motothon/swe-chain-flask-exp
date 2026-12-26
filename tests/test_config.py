@@ -38,6 +38,56 @@ def test_config_from_file():
     common_object_test(app)
 
 
+def test_config_from_file_toml():
+    tomllib = pytest.importorskip("tomllib", reason="tomllib added in 3.11")
+    app = flask.Flask(__name__)
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    app.config.from_file(
+        os.path.join(current_dir, "static", "config.toml"), tomllib.load, text=False
+    )
+    common_object_test(app)
+
+
+def test_config_from_file_binary_tomli():
+    tomli = pytest.importorskip("tomli")
+    app = flask.Flask(__name__)
+    current_dir = os.path.dirname(os.path.abspath(__file__))
+    assert app.config.from_file(
+        os.path.join(current_dir, "static", "config.toml"), tomli.load, text=False
+    )
+    common_object_test(app)
+
+
+def test_config_from_file_binary_mode_passes_bytes(tmp_path):
+    (tmp_path / "c.bin").write_bytes(b"SECRET_KEY=config\nTEST_KEY=foo\n")
+    seen = []
+
+    def load(f):
+        data = f.read()
+        seen.append(data)
+        return dict(line.split("=") for line in data.decode().splitlines())
+
+    app = flask.Flask(__name__)
+    assert app.config.from_file(str(tmp_path / "c.bin"), load, text=False)
+    assert isinstance(seen[0], bytes)
+    common_object_test(app)
+
+    # default stays text mode
+    app = flask.Flask(__name__)
+    seen.clear()
+    app.config.from_file(str(tmp_path / "c.bin"), lambda f: seen.append(f.read()) or {})
+    assert isinstance(seen[0], str)
+
+
+def test_config_from_file_binary_missing(tmp_path):
+    app = flask.Flask(__name__)
+    with pytest.raises(OSError, match="Unable to load configuration file"):
+        app.config.from_file(str(tmp_path / "missing.toml"), load=None, text=False)
+    assert not app.config.from_file(
+        str(tmp_path / "missing.toml"), load=None, text=False, silent=True
+    )
+
+
 def test_config_from_mapping():
     app = flask.Flask(__name__)
     app.config.from_mapping({"SECRET_KEY": "config", "TEST_KEY": "foo"})
@@ -222,23 +272,13 @@ def test_session_lifetime():
 
 def test_send_file_max_age():
     app = flask.Flask(__name__)
+    assert not hasattr(flask.Flask, "send_file_max_age_default")
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600
 
-    with pytest.deprecated_call():
-        assert app.send_file_max_age_default.seconds == 3600
-
-    app.config["SEND_FILE_MAX_AGE_DEFAULT"] = timedelta(hours=2)
-
-    with pytest.deprecated_call():
-        assert app.send_file_max_age_default.seconds == 7200
-
-    with pytest.deprecated_call():
-        app.send_file_max_age_default = 60
-
-    assert app.config["SEND_FILE_MAX_AGE_DEFAULT"] == timedelta(seconds=60)
-
     with app.test_request_context():
-        assert app.get_send_file_max_age(None) == 60
+        assert app.get_send_file_max_age(None) == 3600
+        app.config["SEND_FILE_MAX_AGE_DEFAULT"] = timedelta(hours=2)
+        assert app.get_send_file_max_age(None) == 7200
         app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 30
         assert app.get_send_file_max_age(None) == 30
         app.config["SEND_FILE_MAX_AGE_DEFAULT"] = None

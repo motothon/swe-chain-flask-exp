@@ -7,7 +7,6 @@ from .scaffold import _endpoint_from_view_func
 from .scaffold import _sentinel
 from .scaffold import Scaffold
 from .scaffold import setupmethod
-from .typing import BeforeFirstRequestCallable
 from .typing import BeforeRequestCallable
 from .typing import T_after_request
 from .typing import T_error_handler
@@ -23,7 +22,6 @@ from .typing import URLDefaultCallable
 from .typing import URLValuePreprocessorCallable
 
 if t.TYPE_CHECKING:
-    from . import json
     from .app import Flask
 
 DeferredSetupFunction = t.Callable[["BlueprintSetupState"], t.Callable]
@@ -158,6 +156,11 @@ class Blueprint(Scaffold):
         automatic detection can fail, so the path can be specified
         manually instead.
 
+    .. versionchanged:: 2.3
+        The ``name`` may not be empty. Setup methods raise an
+        ``AssertionError`` if called after the blueprint has been
+        registered.
+
     .. versionchanged:: 1.1.0
         Blueprints have a ``cli`` group to register nested CLI commands.
         The ``cli_group`` parameter controls the name of the group under
@@ -167,77 +170,6 @@ class Blueprint(Scaffold):
     """
 
     _got_registered_once = False
-
-    _json_encoder: t.Union[t.Type["json.JSONEncoder"], None] = None
-    _json_decoder: t.Union[t.Type["json.JSONDecoder"], None] = None
-
-    @property  # type: ignore[override]
-    def json_encoder(  # type: ignore[override]
-        self,
-    ) -> t.Union[t.Type["json.JSONEncoder"], None]:
-        """Blueprint-local JSON encoder class to use. Set to ``None`` to use the app's.
-
-        .. deprecated:: 2.2
-             Will be removed in Flask 2.3. Customize
-             :attr:`json_provider_class` instead.
-
-        .. versionadded:: 0.10
-        """
-        import warnings
-
-        warnings.warn(
-            "'bp.json_encoder' is deprecated and will be removed in Flask 2.3."
-            " Customize 'app.json' instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self._json_encoder
-
-    @json_encoder.setter
-    def json_encoder(self, value: t.Union[t.Type["json.JSONEncoder"], None]) -> None:
-        import warnings
-
-        warnings.warn(
-            "'bp.json_encoder' is deprecated and will be removed in Flask 2.3."
-            " Customize 'app.json' instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self._json_encoder = value
-
-    @property  # type: ignore[override]
-    def json_decoder(  # type: ignore[override]
-        self,
-    ) -> t.Union[t.Type["json.JSONDecoder"], None]:
-        """Blueprint-local JSON decoder class to use. Set to ``None`` to use the app's.
-
-        .. deprecated:: 2.2
-             Will be removed in Flask 2.3. Customize
-             :attr:`json_provider_class` instead.
-
-        .. versionadded:: 0.10
-        """
-        import warnings
-
-        warnings.warn(
-            "'bp.json_decoder' is deprecated and will be removed in Flask 2.3."
-            " Customize 'app.json' instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        return self._json_decoder
-
-    @json_decoder.setter
-    def json_decoder(self, value: t.Union[t.Type["json.JSONDecoder"], None]) -> None:
-        import warnings
-
-        warnings.warn(
-            "'bp.json_decoder' is deprecated and will be removed in Flask 2.3."
-            " Customize 'app.json' instead.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self._json_decoder = value
 
     def __init__(
         self,
@@ -260,6 +192,9 @@ class Blueprint(Scaffold):
             root_path=root_path,
         )
 
+        if not name:
+            raise ValueError("'name' may not be empty.")
+
         if "." in name:
             raise ValueError("'name' may not contain a dot '.' character.")
 
@@ -277,19 +212,12 @@ class Blueprint(Scaffold):
 
     def _check_setup_finished(self, f_name: str) -> None:
         if self._got_registered_once:
-            import warnings
-
-            warnings.warn(
-                f"The setup method '{f_name}' can no longer be called on"
-                f" the blueprint '{self.name}'. It has already been"
-                " registered at least once, any changes will not be"
-                " applied consistently.\n"
-                "Make sure all imports, decorators, functions, etc."
-                " needed to set up the blueprint are done before"
-                " registering it.\n"
-                "This warning will become an exception in Flask 2.3.",
-                UserWarning,
-                stacklevel=3,
+            raise AssertionError(
+                f"The setup method '{f_name}' can no longer be called on the blueprint"
+                f" '{self.name}'. It has already been registered at least once, any"
+                " changes will not be applied consistently.\n"
+                "Make sure all imports, decorators, functions, etc. needed to set up"
+                " the blueprint are done before registering it."
             )
 
     @setupmethod
@@ -354,6 +282,9 @@ class Blueprint(Scaffold):
             :meth:`~Flask.register_blueprint`.
         :param first_registration: Whether this is the first time this
             blueprint has been registered on the application.
+
+        .. versionchanged:: 2.3
+            Nested blueprints now correctly apply subdomains.
 
         .. versionchanged:: 2.1
             Registering the same blueprint with the same name multiple
@@ -442,6 +373,17 @@ class Blueprint(Scaffold):
         for blueprint, bp_options in self._blueprints:
             bp_options = bp_options.copy()
             bp_url_prefix = bp_options.get("url_prefix")
+            bp_subdomain = bp_options.get("subdomain")
+
+            if bp_subdomain is None:
+                bp_subdomain = blueprint.subdomain
+
+            if state.subdomain and bp_subdomain:
+                bp_options["subdomain"] = bp_subdomain + "." + state.subdomain
+            elif bp_subdomain is not None:
+                bp_options["subdomain"] = bp_subdomain
+            elif state.subdomain is not None:
+                bp_options["subdomain"] = state.subdomain
 
             if bp_url_prefix is None:
                 bp_url_prefix = blueprint.url_prefix
@@ -604,29 +546,6 @@ class Blueprint(Scaffold):
         self.record_once(
             lambda s: s.app.before_request_funcs.setdefault(None, []).append(f)
         )
-        return f
-
-    @setupmethod
-    def before_app_first_request(
-        self, f: BeforeFirstRequestCallable
-    ) -> BeforeFirstRequestCallable:
-        """Like :meth:`Flask.before_first_request`.  Such a function is
-        executed before the first request to the application.
-
-        .. deprecated:: 2.2
-            Will be removed in Flask 2.3. Use :meth:`record_once` instead
-            to run setup code when registering the blueprint.
-        """
-        import warnings
-
-        warnings.warn(
-            "The 'before_app_first_request' decorator is deprecated and will be"
-            " removed in Flask 2.3. Use 'record_once' instead to run setup code"
-            " when registering the blueprint.",
-            DeprecationWarning,
-            stacklevel=2,
-        )
-        self.record_once(lambda s: s.app.before_first_request_funcs.append(f))
         return f
 
     @setupmethod

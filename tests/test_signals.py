@@ -1,15 +1,8 @@
+import asyncio
+
 import pytest
 
-try:
-    import blinker
-except ImportError:
-    blinker = None
-
 import flask
-
-pytestmark = pytest.mark.skipif(
-    blinker is None, reason="Signals require the blinker library."
-)
 
 
 def test_template_rendered(app, client):
@@ -195,3 +188,183 @@ def test_appcontext_tearing_down_signal():
         assert len(recorded) == 1
     finally:
         flask.appcontext_tearing_down.disconnect(record_teardown, app)
+
+
+def test_signals_available_deprecated():
+    with pytest.deprecated_call(match="'signals_available' is deprecated"):
+        assert flask.signals_available is True
+
+    with pytest.deprecated_call(match="'signals_available' attribute is deprecated"):
+        assert flask.signals.signals_available is True
+
+
+def test_signals_are_blinker_signals():
+    import blinker
+
+    for name in (
+        "template_rendered",
+        "before_render_template",
+        "request_started",
+        "request_finished",
+        "request_tearing_down",
+        "got_request_exception",
+        "appcontext_tearing_down",
+        "appcontext_pushed",
+        "appcontext_popped",
+        "message_flashed",
+    ):
+        assert isinstance(getattr(flask, name), blinker.NamedSignal)
+
+
+def test_send_without_wrapper_keeps_blinker_behavior():
+    app = flask.Flask(__name__)
+    recorded = []
+
+    def record(sender, **kwargs):
+        recorded.append((sender, kwargs))
+        return "rv"
+
+    with flask.request_started.connected_to(record, app):
+        rv = flask.request_started.send(app, extra=1)
+
+    assert recorded == [(app, {"extra": 1})]
+    assert rv == [(record, "rv")]
+
+
+def test_async_request_signals():
+    pytest.importorskip("asgiref")
+    app = flask.Flask(__name__)
+    calls = []
+
+    async def started(sender):
+        await asyncio.sleep(0)
+        calls.append(("started", sender))
+
+    async def finished(sender, response):
+        await asyncio.sleep(0)
+        calls.append(("finished", response.data))
+
+    async def exception(sender, exception):
+        await asyncio.sleep(0)
+        calls.append(("exception", type(exception)))
+
+    async def tearing_down(sender, exc):
+        await asyncio.sleep(0)
+        calls.append(("tearing_down", type(exc)))
+
+    @app.route("/")
+    def index():
+        return "stuff"
+
+    @app.route("/fail")
+    def fail():
+        1 // 0
+
+    with flask.request_started.connected_to(started, app), (
+        flask.request_finished.connected_to(finished, app)
+    ), flask.got_request_exception.connected_to(exception, app), (
+        flask.request_tearing_down.connected_to(tearing_down, app)
+    ):
+        client = app.test_client()
+        assert client.get("/").data == b"stuff"
+        assert calls == [
+            ("started", app),
+            ("finished", b"stuff"),
+            ("tearing_down", type(None)),
+        ]
+        calls.clear()
+        assert client.get("/fail").status_code == 500
+
+    assert ("exception", ZeroDivisionError) in calls
+    assert ("tearing_down", ZeroDivisionError) in calls
+
+
+def test_async_template_signals(app, client):
+    pytest.importorskip("asgiref")
+    recorded = []
+
+    @app.route("/")
+    def index():
+        return flask.render_template("simple_template.html", whiskey=42)
+
+    async def before(sender, template, context):
+        await asyncio.sleep(0)
+        context["whiskey"] = 43
+        recorded.append(("before", template.name))
+
+    async def rendered(sender, template, context):
+        await asyncio.sleep(0)
+        recorded.append(("rendered", context["whiskey"]))
+
+    with flask.before_render_template.connected_to(before, app), (
+        flask.template_rendered.connected_to(rendered, app)
+    ):
+        rv = client.get("/")
+
+    assert rv.data == b"<h1>43</h1>"
+    assert recorded == [("before", "simple_template.html"), ("rendered", 43)]
+
+
+def test_async_appcontext_signals():
+    pytest.importorskip("asgiref")
+    app = flask.Flask(__name__)
+    recorded = []
+
+    async def record_push(sender, **kwargs):
+        await asyncio.sleep(0)
+        recorded.append(("push", sender))
+
+    async def record_pop(sender, **kwargs):
+        await asyncio.sleep(0)
+        recorded.append(("pop", sender))
+
+    async def record_teardown(sender, **kwargs):
+        await asyncio.sleep(0)
+        recorded.append(("teardown", kwargs["exc"]))
+
+    with flask.appcontext_pushed.connected_to(record_push, app), (
+        flask.appcontext_popped.connected_to(record_pop, app)
+    ), flask.appcontext_tearing_down.connected_to(record_teardown, app):
+        with app.app_context():
+            pass
+
+    assert recorded == [("push", app), ("teardown", None), ("pop", app)]
+
+
+def test_async_flash_signal(app):
+    pytest.importorskip("asgiref")
+    recorded = []
+
+    @app.route("/")
+    def index():
+        flask.flash("This is a flash message", category="notice")
+        return ""
+
+    async def record(sender, message, category):
+        await asyncio.sleep(0)
+        recorded.append((sender, message, category))
+
+    with flask.message_flashed.connected_to(record, app):
+        app.test_client().get("/")
+
+    assert recorded == [(app, "This is a flash message", "notice")]
+
+
+def test_mixed_sync_and_async_receivers():
+    pytest.importorskip("asgiref")
+    app = flask.Flask(__name__)
+    recorded = []
+
+    def sync_receiver(sender):
+        recorded.append("sync")
+
+    async def async_receiver(sender):
+        await asyncio.sleep(0)
+        recorded.append("async")
+
+    with flask.request_started.connected_to(sync_receiver, app), (
+        flask.request_started.connected_to(async_receiver, app)
+    ):
+        app.test_client().get("/")
+
+    assert sorted(recorded) == ["async", "sync"]

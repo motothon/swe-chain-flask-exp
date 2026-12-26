@@ -87,7 +87,7 @@ If we now run the test suite, we should see the following output::
     $ pytest
 
     ================ test session starts ================
-    rootdir: ./flask/examples/flaskr, inifile: setup.cfg
+    rootdir: ./flask/examples/flaskr, configfile: pyproject.toml
     collected 0 items
 
     =========== no tests ran in 0.07 seconds ============
@@ -129,7 +129,7 @@ Run it again and you should see one passing test::
     $ pytest -v
 
     ================ test session starts ================
-    rootdir: ./flask/examples/flaskr, inifile: setup.cfg
+    rootdir: ./flask/examples/flaskr, configfile: pyproject.toml
     collected 1 items
 
     tests/test_flaskr.py::test_empty_db PASSED
@@ -204,7 +204,7 @@ Running that should now give us three passing tests::
     $ pytest -v
 
     ================ test session starts ================
-    rootdir: ./flask/examples/flaskr, inifile: setup.cfg
+    rootdir: ./flask/examples/flaskr, configfile: pyproject.toml
     collected 3 items
 
     tests/test_flaskr.py::test_empty_db PASSED

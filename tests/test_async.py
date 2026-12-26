@@ -1,4 +1,5 @@
 import asyncio
+import functools
 
 import pytest
 
@@ -95,7 +96,6 @@ def test_async_error_handler(path, async_app):
 
 
 def test_async_before_after_request():
-    app_first_called = False
     app_before_called = False
     app_after_called = False
     bp_before_called = False
@@ -106,13 +106,6 @@ def test_async_before_after_request():
     @app.route("/")
     def index():
         return ""
-
-    with pytest.deprecated_call():
-
-        @app.before_first_request
-        async def before_first():
-            nonlocal app_first_called
-            app_first_called = True
 
     @app.before_request
     async def before():
@@ -146,9 +139,31 @@ def test_async_before_after_request():
 
     test_client = app.test_client()
     test_client.get("/")
-    assert app_first_called
     assert app_before_called
     assert app_after_called
     test_client.get("/bp/")
     assert bp_before_called
     assert bp_after_called
+
+
+def test_ensure_sync_detects_wrapped_coroutine_functions():
+    app = Flask(__name__)
+
+    async def add(a, b):
+        await asyncio.sleep(0)
+        return a + b
+
+    class Obj:
+        async def method(self):
+            await asyncio.sleep(0)
+            return "method"
+
+    assert app.ensure_sync(add)(1, 2) == 3
+    # Python >= 3.8 detects partials and bound methods natively.
+    assert app.ensure_sync(functools.partial(add, 1))(2) == 3
+    assert app.ensure_sync(Obj().method)() == "method"
+
+    def sync():
+        return "sync"
+
+    assert app.ensure_sync(sync) is sync

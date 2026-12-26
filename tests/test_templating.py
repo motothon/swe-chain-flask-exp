@@ -3,6 +3,7 @@ import logging
 import pytest
 import werkzeug.serving
 from jinja2 import TemplateNotFound
+from markupsafe import Markup
 
 import flask
 
@@ -118,7 +119,7 @@ def test_escaping(app, client):
     @app.route("/")
     def index():
         return flask.render_template(
-            "escaping_template.html", text=text, html=flask.Markup(text)
+            "escaping_template.html", text=text, html=Markup(text)
         )
 
     lines = client.get("/").data.splitlines()
@@ -138,7 +139,7 @@ def test_no_escaping(app, client):
     @app.route("/")
     def index():
         return flask.render_template(
-            "non_escaping_template.txt", text=text, html=flask.Markup(text)
+            "non_escaping_template.txt", text=text, html=Markup(text)
         )
 
     lines = client.get("/").data.splitlines()
@@ -460,14 +461,10 @@ def test_debug_setter_respects_templates_auto_reload_config(app):
     assert app.jinja_env.auto_reload is False
 
 
-def test_templates_auto_reload_property_deprecated(app):
-    with pytest.deprecated_call(match="TEMPLATES_AUTO_RELOAD"):
-        assert app.templates_auto_reload is False
-
-    with pytest.deprecated_call(match="TEMPLATES_AUTO_RELOAD"):
-        app.templates_auto_reload = True
-
-    assert app.config["TEMPLATES_AUTO_RELOAD"] is True
+def test_templates_auto_reload_property_removed(app):
+    assert not hasattr(app, "templates_auto_reload")
+    app.config["TEMPLATES_AUTO_RELOAD"] = True
+    assert app.jinja_env.auto_reload is True
 
 
 def test_template_loader_debugging(test_apps, monkeypatch):
