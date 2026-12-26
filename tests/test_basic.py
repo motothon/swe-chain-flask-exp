@@ -2312,3 +2312,33 @@ def test_run_flask_debug(monkeypatch, app):
     app.run()
     assert app.debug is True
     assert app.jinja_env.auto_reload is True
+
+
+def test_deprecated_markup_export():
+    import markupsafe
+
+    with pytest.deprecated_call(match="'flask.Markup' is deprecated"):
+        assert flask.Markup is markupsafe.Markup
+
+    with pytest.deprecated_call(match="'flask.Markup' is deprecated"):
+        from flask import Markup
+
+    assert Markup is markupsafe.Markup
+    assert Markup("<em>") + "<b>" == "<em>&lt;b&gt;"
+
+
+def test_deprecated_escape_export():
+    import markupsafe
+
+    with pytest.deprecated_call(match="'flask.escape' is deprecated"):
+        from flask import escape
+
+    assert escape is markupsafe.escape
+
+
+def test_unknown_attribute_raises():
+    with pytest.raises(AttributeError):
+        flask.does_not_exist  # noqa: B018
+
+    with pytest.raises(ImportError):
+        from flask import does_not_exist  # noqa: F401
