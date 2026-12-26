@@ -1,5 +1,13 @@
 .. currentmodule:: flask
 
+Version 2.3.1
+-------------
+
+Unreleased
+
+-   Restore deprecated ``from flask import Markup``.
+
+
 Version 2.3.0
 -------------
 

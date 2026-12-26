@@ -2292,6 +2292,21 @@ def test_markupsafe_exports_deprecated():
         assert flask.escape is markupsafe.escape
 
 
+def test_markupsafe_from_import_deprecated():
+    import markupsafe
+
+    with pytest.deprecated_call(match="flask.Markup"):
+        from flask import Markup
+
+    assert Markup is markupsafe.Markup
+    assert Markup("<b>") == markupsafe.Markup("<b>")
+
+    with pytest.deprecated_call(match="flask.escape"):
+        from flask import escape
+
+    assert escape is markupsafe.escape
+
+
 def test_cached_properties_not_locked(app):
     from functools import cached_property
 
