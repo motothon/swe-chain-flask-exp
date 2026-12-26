@@ -29,6 +29,60 @@ def test_original_win(app, client):
     assert rv.data == b"42"
 
 
+def test_simple_stream(app, client):
+    @app.route("/")
+    def index():
+        return flask.stream_template_string("{{ config }}", config=42)
+
+    rv = client.get("/")
+    assert rv.data == b"42"
+
+
+def test_stream_template_keeps_request_context(app, client):
+    @app.context_processor
+    def ctx():
+        return {"value": 23}
+
+    @app.route("/")
+    def index():
+        return flask.stream_template_string(
+            "{{ value }}|{{ request.path }}|{{ foo }}", foo="bar"
+        )
+
+    rv = client.get("/")
+    assert rv.data == b"23|/|bar"
+
+
+def test_stream_template_file(app, client):
+    @app.context_processor
+    def context_processor():
+        return {"injected_value": 42}
+
+    @app.route("/")
+    def index():
+        return flask.stream_template("context_template.html", value=23)
+
+    rv = client.get("/")
+    assert rv.data == b"<p>23|42"
+
+
+def test_stream_template_signals(app, app_ctx):
+    recorded = []
+
+    def record(sender, template, context):
+        recorded.append(context["x"])
+
+    flask.template_rendered.connect(record, app)
+
+    try:
+        rv = flask.stream_template_string("{{ x }}", x=1)
+        assert recorded == []
+        assert "".join(rv) == "1"
+        assert recorded == [1]
+    finally:
+        flask.template_rendered.disconnect(record, app)
+
+
 def test_request_less_rendering(app, app_ctx):
     app.config["WORLD_NAME"] = "Special World"
 
@@ -388,12 +442,32 @@ def test_templates_auto_reload_debug_run(app, monkeypatch):
     monkeypatch.setattr(werkzeug.serving, "run_simple", run_simple_mock)
 
     app.run()
-    assert not app.templates_auto_reload
     assert not app.jinja_env.auto_reload
 
     app.run(debug=True)
-    assert app.templates_auto_reload
     assert app.jinja_env.auto_reload
+
+
+def test_debug_setter_respects_templates_auto_reload_config(app):
+    app.config["TEMPLATES_AUTO_RELOAD"] = False
+    app.debug = True
+    assert app.jinja_env.auto_reload is False
+
+    app = flask.Flask(__name__)
+    app.debug = True
+    assert app.jinja_env.auto_reload is True
+    app.debug = False
+    assert app.jinja_env.auto_reload is False
+
+
+def test_templates_auto_reload_property_deprecated(app):
+    with pytest.deprecated_call(match="TEMPLATES_AUTO_RELOAD"):
+        assert app.templates_auto_reload is False
+
+    with pytest.deprecated_call(match="TEMPLATES_AUTO_RELOAD"):
+        app.templates_auto_reload = True
+
+    assert app.config["TEMPLATES_AUTO_RELOAD"] is True
 
 
 def test_template_loader_debugging(test_apps, monkeypatch):
@@ -451,5 +525,5 @@ def test_custom_jinja_env():
     ],
 )
 def test_render_without_app_context(func, arg):
-    with pytest.raises(RuntimeError, match="application context is active"):
+    with pytest.raises(RuntimeError, match="outside of application context"):
         func(arg)

@@ -331,6 +331,11 @@ def test_session_using_session_settings(app, client):
         flask.session["testing"] = 42
         return "Hello World"
 
+    @app.route("/clear")
+    def clear():
+        flask.session.pop("testing", None)
+        return "Goodbye World"
+
     rv = client.get("/", "http://www.example.com:8080/test/")
     cookie = rv.headers["set-cookie"].lower()
     assert "domain=.example.com" in cookie
@@ -338,11 +343,6 @@ def test_session_using_session_settings(app, client):
     assert "secure" in cookie
     assert "httponly" not in cookie
     assert "samesite" in cookie
-
-    @app.route("/clear")
-    def clear():
-        flask.session.pop("testing", None)
-        return "Goodbye World"
 
     rv = client.get("/clear", "http://www.example.com:8080/test/")
     cookie = rv.headers["set-cookie"].lower()
@@ -451,6 +451,43 @@ def test_session_expiration(app, client):
     assert "set-cookie" in rv.headers
     match = re.search(r"\bexpires=([^;]+)", rv.headers["set-cookie"])
     assert match is None
+
+
+def test_session_expiration_time_is_tz_aware(app):
+    from datetime import timezone
+
+    with app.test_request_context():
+        session = flask.session
+        interface = app.session_interface
+        assert interface.get_expiration_time(app, session) is None
+
+        session.permanent = True
+        before = datetime.now(timezone.utc)
+        expires = interface.get_expiration_time(app, session)
+        after = datetime.now(timezone.utc)
+
+    assert expires.tzinfo is not None
+    assert expires.utcoffset().total_seconds() == 0
+    lifetime = app.permanent_session_lifetime
+    assert before + lifetime <= expires <= after + lifetime
+
+
+def test_session_cookie_name_deprecated(app, client):
+    with pytest.deprecated_call(match="SESSION_COOKIE_NAME"):
+        assert app.session_cookie_name == "session"
+
+    with pytest.deprecated_call(match="SESSION_COOKIE_NAME"):
+        app.session_cookie_name = "other"
+
+    assert app.config["SESSION_COOKIE_NAME"] == "other"
+
+    @app.route("/")
+    def index():
+        flask.session["a"] = 1
+        return ""
+
+    rv = client.get("/")
+    assert rv.headers["set-cookie"].startswith("other=")
 
 
 def test_session_stored_last(app, client):
@@ -902,10 +939,27 @@ def test_error_handling(app, client):
 
 
 def test_error_handler_unknown_code(app):
-    with pytest.raises(KeyError) as exc_info:
+    with pytest.raises(ValueError) as exc_info:
         app.register_error_handler(999, lambda e: ("999", 999))
 
-    assert "Use a subclass" in exc_info.value.args[0]
+    assert "is not a recognized HTTP error code" in str(exc_info.value)
+    assert "Use a subclass" in str(exc_info.value)
+
+
+def test_error_handler_instance_rejected(app):
+    with pytest.raises(TypeError, match="is an instance, not a class"):
+        app.register_error_handler(KeyError(), lambda e: "")
+
+    with pytest.raises(TypeError, match="is an instance, not a class"):
+        app.errorhandler(NotFound())(lambda e: "")
+
+
+def test_error_handler_non_exception_class_rejected(app):
+    class NotAnException:
+        pass
+
+    with pytest.raises(ValueError, match="is not a subclass of Exception"):
+        app.register_error_handler(NotAnException, lambda e: "")
 
 
 def test_error_handling_processing(app, client):
@@ -938,10 +992,6 @@ def test_baseexception_error_handling(app, client):
 
     with pytest.raises(KeyboardInterrupt):
         client.get("/")
-
-        ctx = flask._request_ctx_stack.top
-        assert ctx.preserved
-        assert type(ctx._preserved_exc) is KeyboardInterrupt
 
 
 def test_before_request_and_routing_errors(app, client):
@@ -1174,6 +1224,10 @@ def test_response_types(app, client):
     def from_dict():
         return {"foo": "bar"}, 201
 
+    @app.route("/list")
+    def from_list():
+        return ["foo", "bar"], 201
+
     assert client.get("/text").data == "Hällo Wörld".encode()
     assert client.get("/bytes").data == "Hällo Wörld".encode()
 
@@ -1212,6 +1266,51 @@ def test_response_types(app, client):
     rv = client.get("/dict")
     assert rv.json == {"foo": "bar"}
     assert rv.status_code == 201
+
+    rv = client.get("/list")
+    assert rv.json == ["foo", "bar"]
+    assert rv.status_code == 201
+
+
+def test_response_list_with_headers(app, client):
+    @app.route("/")
+    def index():
+        return [1, 2], {"X-Foo": "Bar"}
+
+    rv = client.get("/")
+    assert rv.json == [1, 2]
+    assert rv.mimetype == "application/json"
+    assert rv.headers["X-Foo"] == "Bar"
+
+
+def test_response_generator_and_iterator(app, client):
+    @app.route("/gen")
+    def from_gen():
+        def gen():
+            yield "Hello "
+            yield "World"
+
+        return gen()
+
+    @app.route("/iter")
+    def from_iter():
+        return iter([b"a", b"b"]), 201, {"X-Foo": "Bar"}
+
+    rv = client.get("/gen")
+    assert rv.data == b"Hello World"
+    assert rv.status_code == 200
+    assert rv.mimetype == "text/html"
+
+    rv = client.get("/iter")
+    assert rv.data == b"ab"
+    assert rv.status_code == 201
+    assert rv.headers["X-Foo"] == "Bar"
+
+
+def test_make_response_bad_type_message(app):
+    with app.test_request_context():
+        with pytest.raises(TypeError, match="dict, list, tuple with headers"):
+            app.make_response(True)
 
 
 def test_response_type_errors():
@@ -1296,30 +1395,58 @@ def test_make_response_with_response_instance(app, req_ctx):
     assert rv.headers["X-Foo"] == "bar"
 
 
-def test_jsonify_no_prettyprint(app, req_ctx):
-    app.config.update({"JSONIFY_PRETTYPRINT_REGULAR": False})
-    compressed_msg = b'{"msg":{"submsg":"W00t"},"msg2":"foobar"}\n'
-    uncompressed_msg = {"msg": {"submsg": "W00t"}, "msg2": "foobar"}
+def test_jsonify_no_prettyprint(app):
+    app.json.compact = True
+    rv = app.json.response({"msg": {"submsg": "W00t"}, "msg2": "foobar"})
+    data = rv.data.strip()
+    assert b"{" == data[:1]
+    assert b"}" == data[-1:]
+    assert b'{"msg":{"submsg":"W00t"},"msg2":"foobar"}' == data
 
-    rv = flask.make_response(flask.jsonify(uncompressed_msg), 200)
-    assert rv.data == compressed_msg
 
-
-def test_jsonify_prettyprint(app, req_ctx):
-    app.config.update({"JSONIFY_PRETTYPRINT_REGULAR": True})
-    compressed_msg = {"msg": {"submsg": "W00t"}, "msg2": "foobar"}
-    pretty_response = (
-        b'{\n  "msg": {\n    "submsg": "W00t"\n  }, \n  "msg2": "foobar"\n}\n'
+def test_jsonify_prettyprint(app):
+    app.json.compact = False
+    rv = app.json.response({"msg": {"submsg": "W00t"}, "msg2": "foobar"})
+    assert rv.data == (
+        b'{\n  "msg": {\n    "submsg": "W00t"\n  },\n  "msg2": "foobar"\n}\n'
     )
 
-    rv = flask.make_response(flask.jsonify(compressed_msg), 200)
-    assert rv.data == pretty_response
+
+def test_jsonify_prettyprint_debug(app):
+    app.debug = True
+    rv = app.json.response({"a": 1})
+    assert rv.data == b'{\n  "a": 1\n}\n'
+
+
+def test_jsonify_prettyprint_config_deprecated(app, req_ctx):
+    app.config["JSONIFY_PRETTYPRINT_REGULAR"] = True
+
+    with pytest.deprecated_call(match="JSONIFY_PRETTYPRINT_REGULAR"):
+        rv = flask.jsonify({"a": 1})
+
+    assert rv.data == b'{\n  "a": 1\n}\n'
+
+    app.config["JSONIFY_PRETTYPRINT_REGULAR"] = False
+
+    with pytest.deprecated_call(match="JSONIFY_PRETTYPRINT_REGULAR"):
+        rv = flask.jsonify({"a": 1})
+
+    assert rv.data == b'{"a":1}\n'
 
 
 def test_jsonify_mimetype(app, req_ctx):
-    app.config.update({"JSONIFY_MIMETYPE": "application/vnd.api+json"})
+    app.json.mimetype = "application/vnd.api+json"
     msg = {"msg": {"submsg": "W00t"}}
     rv = flask.make_response(flask.jsonify(msg), 200)
+    assert rv.mimetype == "application/vnd.api+json"
+
+
+def test_jsonify_mimetype_config_deprecated(app, req_ctx):
+    app.config["JSONIFY_MIMETYPE"] = "application/vnd.api+json"
+
+    with pytest.deprecated_call(match="JSONIFY_MIMETYPE"):
+        rv = flask.jsonify({"a": 1})
+
     assert rv.mimetype == "application/vnd.api+json"
 
 
@@ -1327,15 +1454,15 @@ def test_json_dump_dataclass(app, req_ctx):
     from dataclasses import make_dataclass
 
     Data = make_dataclass("Data", [("name", str)])
-    value = flask.json.dumps(Data("Flask"), app=app)
-    value = flask.json.loads(value, app=app)
+    value = app.json.dumps(Data("Flask"))
+    value = app.json.loads(value)
     assert value == {"name": "Flask"}
 
 
 def test_jsonify_args_and_kwargs_check(app, req_ctx):
     with pytest.raises(TypeError) as e:
         flask.jsonify("fake args", kwargs="fake")
-    assert "behavior undefined" in str(e.value)
+    assert "args or kwargs" in str(e.value)
 
 
 def test_url_generation(app, req_ctx):
@@ -1661,8 +1788,9 @@ def test_nonascii_pathinfo(app, client):
     assert rv.data == b"Hello World!"
 
 
-def test_debug_mode_complains_after_first_request(app, client):
-    app.debug = True
+@pytest.mark.parametrize("debug", [True, False])
+def test_complains_after_first_request(app, client, debug):
+    app.debug = debug
 
     @app.route("/")
     def index():
@@ -1670,30 +1798,33 @@ def test_debug_mode_complains_after_first_request(app, client):
 
     assert not app.got_first_request
     assert client.get("/").data == b"Awesome"
+
     with pytest.raises(AssertionError) as e:
 
         @app.route("/foo")
         def broken():
             return "Meh"
 
-    assert "A setup function was called" in str(e.value)
+    assert "setup method 'route'" in str(e.value)
+    assert "already handled its first request" in str(e.value)
 
-    app.debug = False
+    with pytest.raises(AssertionError, match="setup method 'add_url_rule'"):
+        app.add_url_rule("/bar", "bar", lambda: "")
 
-    @app.route("/foo")
-    def working():
-        return "Meh"
+    with pytest.raises(AssertionError, match="setup method 'before_request'"):
+        app.before_request(lambda: None)
 
-    assert client.get("/foo").data == b"Meh"
     assert app.got_first_request
 
 
 def test_before_first_request_functions(app, client):
     got = []
 
-    @app.before_first_request
-    def foo():
-        got.append(42)
+    with pytest.deprecated_call():
+
+        @app.before_first_request
+        def foo():
+            got.append(42)
 
     client.get("/")
     assert got == [42]
@@ -1705,10 +1836,12 @@ def test_before_first_request_functions(app, client):
 def test_before_first_request_functions_concurrent(app, client):
     got = []
 
-    @app.before_first_request
-    def foo():
-        time.sleep(0.2)
-        got.append(42)
+    with pytest.deprecated_call():
+
+        @app.before_first_request
+        def foo():
+            time.sleep(0.2)
+            got.append(42)
 
     def get_and_assert():
         client.get("/")
@@ -1779,26 +1912,7 @@ def test_route_decorator_custom_endpoint(app, client):
     assert client.get("/bar/123").data == b"123"
 
 
-def test_preserve_only_once(app, client):
-    app.debug = True
-
-    @app.route("/fail")
-    def fail_func():
-        1 // 0
-
-    for _x in range(3):
-        with pytest.raises(ZeroDivisionError):
-            client.get("/fail")
-
-    assert flask._request_ctx_stack.top is not None
-    assert flask._app_ctx_stack.top is not None
-    # implicit appctx disappears too
-    flask._request_ctx_stack.top.pop()
-    assert flask._request_ctx_stack.top is None
-    assert flask._app_ctx_stack.top is None
-
-
-def test_preserve_remembers_exception(app, client):
+def test_teardown_runs_even_when_debugging(app, client):
     app.debug = True
     errors = []
 
@@ -1806,28 +1920,68 @@ def test_preserve_remembers_exception(app, client):
     def fail_func():
         1 // 0
 
-    @app.route("/success")
-    def success_func():
-        return "Okay"
-
     @app.teardown_request
     def teardown_handler(exc):
         errors.append(exc)
 
-    # After this failure we did not yet call the teardown handler
     with pytest.raises(ZeroDivisionError):
         client.get("/fail")
-    assert errors == []
 
-    # But this request triggers it, and it's an error
-    client.get("/success")
-    assert len(errors) == 2
+    # Teardown is no longer delayed until the next request.
+    assert len(errors) == 1
     assert isinstance(errors[0], ZeroDivisionError)
+    assert not flask.request
+    assert not flask.current_app
 
-    # At this point another request does nothing.
-    client.get("/success")
-    assert len(errors) == 3
-    assert errors[1] is None
+
+def test_preserve_context_for_debugger(app):
+    app.debug = True
+    preserved = []
+
+    @app.route("/fail")
+    def fail_func():
+        flask.g.value = "fail"
+        1 // 0
+
+    environ = app.test_request_context("/fail").request.environ
+    environ["werkzeug.debug.preserve_context"] = preserved.append
+
+    with pytest.raises(ZeroDivisionError):
+        app.wsgi_app(environ, lambda *a: None)
+
+    assert len(preserved) == 2
+    app_ctx, req_ctx = preserved
+    assert not flask.request
+
+    with app_ctx, req_ctx:
+        assert flask.request.path == "/fail"
+        assert flask.g.value == "fail"
+
+
+def test_propagate_exceptions_deprecated(app):
+    with pytest.deprecated_call(match="propagate_exceptions"):
+        assert app.propagate_exceptions is True
+
+
+def test_deprecated_ctx_stacks(app):
+    with pytest.deprecated_call(match="_app_ctx_stack"):
+        stack = flask._app_ctx_stack
+
+    with pytest.deprecated_call(match="_request_ctx_stack"):
+        req_stack = flask._request_ctx_stack
+
+    with pytest.deprecated_call(match="_request_ctx_stack"):
+        from flask.globals import _request_ctx_stack  # noqa: F401
+
+    with app.test_request_context() as ctx:
+        with pytest.deprecated_call(match="'request_ctx'"):
+            assert req_stack.top is ctx
+
+        with pytest.deprecated_call(match="'app_ctx'"):
+            assert stack.top.app is app
+
+    with pytest.deprecated_call():
+        assert req_stack.top is None
 
 
 def test_get_method_on_g(app_ctx):
@@ -2116,3 +2270,45 @@ def test_after_request_decorators_return_function(app):
 
     rv = app.test_client().get("/")
     assert rv.headers["X-Hook"] == "1"
+
+
+def test_app_env_deprecated(monkeypatch):
+    app = flask.Flask(__name__)
+
+    with pytest.deprecated_call(match="'app.env' is deprecated"):
+        assert app.env == "production"
+
+    with pytest.deprecated_call(match="'app.env' is deprecated"):
+        app.env = "development"
+
+    assert app.config["ENV"] == "development"
+    # setting env no longer changes debug
+    assert app.debug is False
+
+
+def test_flask_env_config_default(monkeypatch, capsys):
+    monkeypatch.setenv("FLASK_ENV", "development")
+    app = flask.Flask(__name__)
+    assert app.config["ENV"] == "development"
+    assert app.debug is True
+    assert "'FLASK_ENV' is deprecated" in capsys.readouterr().err
+
+
+def test_run_flask_env_deprecated(monkeypatch, app, capsys):
+    monkeypatch.setattr(werkzeug.serving, "run_simple", lambda *a, **k: None)
+    monkeypatch.setenv("FLASK_ENV", "development")
+    app.run()
+    assert app.config["ENV"] == "development"
+    assert app.debug is True
+    captured = capsys.readouterr()
+    assert "'FLASK_ENV' is deprecated" in captured.err
+    assert "Environment" not in captured.out
+    assert "WARNING: This is a development server." in captured.out
+
+
+def test_run_flask_debug(monkeypatch, app):
+    monkeypatch.setattr(werkzeug.serving, "run_simple", lambda *a, **k: None)
+    monkeypatch.setenv("FLASK_DEBUG", "1")
+    app.run()
+    assert app.debug is True
+    assert app.jinja_env.auto_reload is True

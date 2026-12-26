@@ -223,9 +223,26 @@ def test_session_lifetime():
 def test_send_file_max_age():
     app = flask.Flask(__name__)
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600
-    assert app.send_file_max_age_default.seconds == 3600
+
+    with pytest.deprecated_call():
+        assert app.send_file_max_age_default.seconds == 3600
+
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = timedelta(hours=2)
-    assert app.send_file_max_age_default.seconds == 7200
+
+    with pytest.deprecated_call():
+        assert app.send_file_max_age_default.seconds == 7200
+
+    with pytest.deprecated_call():
+        app.send_file_max_age_default = 60
+
+    assert app.config["SEND_FILE_MAX_AGE_DEFAULT"] == timedelta(seconds=60)
+
+    with app.test_request_context():
+        assert app.get_send_file_max_age(None) == 60
+        app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 30
+        assert app.get_send_file_max_age(None) == 30
+        app.config["SEND_FILE_MAX_AGE_DEFAULT"] = None
+        assert app.get_send_file_max_age(None) is None
 
 
 def test_get_namespace():

@@ -5,6 +5,7 @@ import werkzeug
 import flask
 from flask import appcontext_popped
 from flask.cli import ScriptInfo
+from flask.globals import _cv_request
 from flask.json import jsonify
 from flask.testing import EnvironBuilder
 from flask.testing import FlaskCliRunner
@@ -112,7 +113,7 @@ def test_path_is_url(app):
 
 def test_environbuilder_json_dumps(app):
     """EnvironBuilder.json_dumps() takes settings from the app."""
-    app.config["JSON_AS_ASCII"] = False
+    app.json.ensure_ascii = False
     eb = EnvironBuilder(app, json="\u20ac")
     assert eb.input_stream.read().decode("utf8") == '"\u20ac"'
 
@@ -265,16 +266,15 @@ def test_test_client_calls_teardown_handlers(app, client):
     with client:
         assert called == []
         client.get("/")
-        assert called == []
+        assert called == [None]
+
     assert called == [None]
 
-    del called[:]
     with client:
-        assert called == []
-        client.get("/")
-        assert called == []
-        client.get("/")
         assert called == [None]
+        client.get("/")
+        assert called == [None, None]
+
     assert called == [None, None]
 
 
@@ -413,16 +413,81 @@ def test_cli_custom_obj(app):
 def test_client_pop_all_preserved(app, req_ctx, client):
     @app.route("/")
     def index():
-        # stream_with_context pushes a third context, preserved by client
-        return flask.Response(flask.stream_with_context("hello"))
+        # stream_with_context pushes a third context, preserved by response
+        return flask.stream_with_context("hello")
 
-    # req_ctx fixture pushed an initial context, not marked preserved
+    # req_ctx fixture pushed an initial context
     with client:
         # request pushes a second request context, preserved by client
-        client.get("/")
+        rv = client.get("/")
 
+    # close the response, releasing the context held by stream_with_context
+    rv.close()
     # only req_ctx fixture should still be pushed
-    assert flask._request_ctx_stack.top is req_ctx
+    assert _cv_request.get(None) is req_ctx
+
+
+def test_client_stream_consumed_in_block_does_not_leak(app, req_ctx, client):
+    teardowns = []
+
+    @app.teardown_request
+    def teardown(exc):
+        teardowns.append(flask.request.path)
+
+    @app.route("/")
+    def index():
+        return flask.stream_with_context("hello")
+
+    with client:
+        rv = client.get("/")
+        assert rv.data == b"hello"
+
+    # the streamed context was cleaned up exactly once, nothing leaked
+    assert teardowns == ["/"]
+    assert _cv_request.get(None) is req_ctx
+
+    with client:
+        client.get("/")
+        rv.close()
+
+    assert _cv_request.get(None) is req_ctx
+
+
+def test_client_preserves_request_specific_contexts(app, client):
+    @app.route("/<name>")
+    def index(name):
+        flask.g.name = name
+        return name
+
+    with client:
+        client.get("/a")
+        first = flask.request._get_current_object()
+        assert flask.g.name == "a"
+        client.get("/b")
+        # previous preserved contexts are popped before the next request
+        assert flask.request._get_current_object() is not first
+        assert flask.request.path == "/b"
+        assert flask.g.name == "b"
+
+    assert not flask.request
+    assert not flask.current_app
+
+
+def test_client_nested_raises(client):
+    with client:
+        with pytest.raises(RuntimeError, match="Cannot nest client invocations"):
+            with client:
+                pass
+
+
+def test_response_json_module_is_app_json(app, client):
+    @app.route("/")
+    def index():
+        return {"a": 1}
+
+    rv = client.get("/")
+    assert rv.json_module is app.json
+    assert rv.json == {"a": 1}
 
 
 def test_response_has_request_environ(app, client):
@@ -459,7 +524,7 @@ def test_client_open_override_follow_redirects(app):
         return {
             "custom": flask.request.headers.get("X-Custom"),
             "remote": flask.request.remote_addr,
-            "preserved": flask.request.environ.get("flask._preserve_context"),
+            "preserved": "werkzeug.debug.preserve_context" in flask.request.environ,
         }
 
     app.test_client_class = CustomClient

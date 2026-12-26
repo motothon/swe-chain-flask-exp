@@ -3,6 +3,7 @@ import os
 import sys
 
 import pytest
+import werkzeug.exceptions
 
 import flask
 from flask.helpers import get_debug_flag
@@ -108,33 +109,31 @@ class TestSendfile:
         assert rv.data.strip() == b"Hello Subdomain"
         rv.close()
 
-    def test_send_from_directory_filename_deprecated(self, app, req_ctx):
-        app.root_path = os.path.join(
-            os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
-        )
-
-        with pytest.deprecated_call(match="Flask 2.2"):
-            rv = flask.send_from_directory("static", filename="hello.txt")
-
-        rv.direct_passthrough = False
-        assert rv.data.strip() == b"Hello Subdomain"
-        rv.close()
-
     @pytest.mark.parametrize(
-        ("kwargs", "message"),
-        [
-            ({"attachment_filename": "a.txt"}, "download_name"),
-            ({"cache_timeout": 10}, "max_age"),
-            ({"add_etags": False}, "etag"),
-        ],
+        "kwargs",
+        [{"attachment_filename": "a.txt"}, {"cache_timeout": 10}, {"add_etags": False}],
     )
-    def test_send_file_old_names_deprecated(self, app, req_ctx, kwargs, message):
-        with pytest.deprecated_call(match=f"'{message}'.*Flask 2.2"):
-            rv = flask.send_file(io.BytesIO(b"x"), mimetype="text/plain", **kwargs)
+    def test_send_file_old_names_removed(self, app, req_ctx, kwargs):
+        with pytest.raises(TypeError):
+            flask.send_file(io.BytesIO(b"x"), mimetype="text/plain", **kwargs)
 
-        rv.direct_passthrough = False
-        assert rv.data == b"x"
+    def test_send_from_directory_filename_removed(self, app, req_ctx):
+        with pytest.raises(TypeError):
+            flask.send_from_directory("static", filename="hello.txt")
+
+    def test_send_file_use_x_sendfile_config(self, app, req_ctx):
+        app.config["USE_X_SENDFILE"] = True
+        rv = flask.send_file(__file__)
+        assert "x-sendfile" in rv.headers
         rv.close()
+
+        with pytest.deprecated_call(match="USE_X_SENDFILE"):
+            assert app.use_x_sendfile is True
+
+        with pytest.deprecated_call(match="USE_X_SENDFILE"):
+            app.use_x_sendfile = False
+
+        assert app.config["USE_X_SENDFILE"] is False
 
     def test_removed_helpers(self):
         assert not hasattr(flask.helpers, "safe_join")
@@ -142,6 +141,39 @@ class TestSendfile:
 
 
 class TestUrlFor:
+    def test_app_url_for_override_honoured(self):
+        class CustomFlask(flask.Flask):
+            def url_for(self, endpoint, **values):
+                return f"custom:{endpoint}"
+
+        custom = CustomFlask(__name__)
+
+        with custom.test_request_context():
+            assert flask.url_for("index") == "custom:index"
+
+    def test_app_url_for_direct_without_context(self):
+        app = flask.Flask(__name__)
+
+        @app.route("/")
+        def index():
+            return ""
+
+        with pytest.raises(RuntimeError, match="SERVER_NAME"):
+            app.url_for("index")
+
+        app.config["SERVER_NAME"] = "example.test"
+        assert app.url_for("index") == "http://example.test/"
+        assert app.url_for("index", _external=False) == "/"
+        assert app.url_for("index", _scheme="https") == "https://example.test/"
+
+    def test_url_for_anchor_quoting(self, app, req_ctx):
+        @app.route("/")
+        def index():
+            return ""
+
+        assert flask.url_for("index", _anchor="x y") == "/#x%20y"
+        assert flask.url_for("index", _anchor="a/b?c=d") == "/#a/b?c=d"
+
     def test_url_for_with_anchor(self, app, req_ctx):
         @app.route("/")
         def index():
@@ -164,7 +196,11 @@ class TestUrlFor:
         def index():
             return "42"
 
-        pytest.raises(ValueError, flask.url_for, "index", _scheme="https")
+        url = flask.url_for("index", _scheme="https")
+        assert url == "https://localhost/"
+
+        with pytest.raises(ValueError):
+            flask.url_for("index", _scheme="https", _external=False)
 
     def test_url_for_with_alternating_schemes(self, app, req_ctx):
         @app.route("/")
@@ -292,6 +328,32 @@ class TestStreaming:
         rv = client.get("/")
         assert rv.data == b"flask"
 
+    def test_streaming_without_request_context(self):
+        with pytest.raises(RuntimeError, match="'stream_with_context' can only"):
+            flask.stream_with_context(iter(["a"]))
+
+    def test_streamed_context_teardown_on_close(self, app, client):
+        called = []
+
+        @app.teardown_request
+        def teardown(exc):
+            called.append(exc)
+
+        @app.route("/")
+        def index():
+            def gen():
+                yield flask.request.path
+
+            return flask.stream_with_context(gen())
+
+        rv = client.get("/")
+        # The streamed context is kept alive until the response is closed.
+        assert called == []
+        assert rv.get_data() == b"/"
+        rv.close()
+        assert called == [None]
+        assert not flask.request
+
 
 class TestHelpers:
     @pytest.mark.parametrize(
@@ -323,10 +385,26 @@ class TestHelpers:
             ("other", "other", False),
         ],
     )
-    def test_get_env(self, monkeypatch, env, ref_env, debug):
+    def test_get_env(self, monkeypatch, env, ref_env, debug, capsys):
         monkeypatch.setenv("FLASK_ENV", env)
         assert get_debug_flag() == debug
-        assert get_env() == ref_env
+
+        with pytest.deprecated_call(match="'FLASK_ENV' and 'get_env'"):
+            assert get_env() == ref_env
+
+    def test_get_debug_flag_env_fallback(self, monkeypatch, capsys):
+        monkeypatch.setenv("FLASK_ENV", "development")
+        assert get_debug_flag() is True
+        assert "'FLASK_ENV' is deprecated" in capsys.readouterr().err
+
+        # FLASK_DEBUG takes precedence over FLASK_ENV
+        monkeypatch.setenv("FLASK_DEBUG", "0")
+        assert get_debug_flag() is False
+
+        monkeypatch.delenv("FLASK_ENV")
+        monkeypatch.delenv("FLASK_DEBUG")
+        assert get_debug_flag() is False
+        assert capsys.readouterr().err == ""
 
     def test_make_response(self):
         app = flask.Flask(__name__)
@@ -365,3 +443,57 @@ def test_get_root_path_module_file_none(monkeypatch):
     monkeypatch.setitem(sys.modules, mod.__name__, mod)
     # Falls through to the loader lookup instead of raising TypeError.
     assert isinstance(get_root_path(mod.__name__), str)
+
+
+class TestRedirectAbort:
+    def test_redirect_no_app(self):
+        rv = flask.redirect("https://localhost", 307)
+        assert rv.location == "https://localhost"
+        assert rv.status_code == 307
+
+    def test_redirect_with_app(self, app):
+        def redirect(location, code=302):
+            raise ValueError
+
+        app.redirect = redirect
+
+        with app.app_context(), pytest.raises(ValueError):
+            flask.redirect("other")
+
+    def test_redirect_uses_app_response_class(self, app):
+        class MyResponse(flask.Response):
+            pass
+
+        app.response_class = MyResponse
+
+        with app.app_context():
+            rv = flask.redirect("/other", 301)
+
+        assert isinstance(rv, MyResponse)
+        assert rv.status_code == 301
+
+    def test_abort_no_app(self):
+        with pytest.raises(werkzeug.exceptions.Unauthorized):
+            flask.abort(401)
+
+        with pytest.raises(LookupError):
+            flask.abort(900)
+
+    def test_app_aborter_class(self):
+        class MyAborter(werkzeug.exceptions.Aborter):
+            pass
+
+        class MyFlask(flask.Flask):
+            aborter_class = MyAborter
+
+        app = MyFlask(__name__)
+        assert isinstance(app.aborter, MyAborter)
+
+    def test_abort_with_app(self, app):
+        class My900Error(werkzeug.exceptions.HTTPException):
+            code = 900
+
+        app.aborter.mapping[900] = My900Error
+
+        with app.app_context(), pytest.raises(My900Error):
+            flask.abort(900)

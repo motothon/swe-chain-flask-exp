@@ -1,6 +1,7 @@
 import pytest
 
 import flask
+from flask.globals import request_ctx
 from flask.sessions import SecureCookieSessionInterface
 from flask.sessions import SessionInterface
 
@@ -111,7 +112,7 @@ def test_context_binding(app):
         assert index() == "Hello World!"
     with app.test_request_context("/meh"):
         assert meh() == "http://localhost/meh"
-    assert flask._request_ctx_stack.top is None
+    assert not flask.request
 
 
 def test_context_test(app):
@@ -147,7 +148,7 @@ class TestGreenletContextCopying:
         @app.route("/")
         def index():
             flask.session["fizz"] = "buzz"
-            reqctx = flask._request_ctx_stack.top.copy()
+            reqctx = request_ctx.copy()
 
             def g():
                 assert not flask.request
@@ -342,19 +343,9 @@ def test_copy_current_request_context_async(app):
     assert work("!") == "bar!"
 
 
-def test_request_context_g_deprecated(app):
+def test_request_context_g_removed(app):
     with app.test_request_context() as ctx:
-        with pytest.deprecated_call(match="2.2"):
-            ctx.g.value = 1
-
-        assert flask.g.value == 1
-
-        new_g = app.app_ctx_globals_class()
-
-        with pytest.deprecated_call(match="2.2"):
-            ctx.g = new_g
-
-        assert flask.g._get_current_object() is new_g
+        assert not hasattr(ctx, "g")
 
 
 def test_exit_stack_contexts(app):

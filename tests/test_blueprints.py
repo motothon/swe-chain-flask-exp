@@ -741,9 +741,11 @@ def test_app_request_processing(app, client):
     bp = flask.Blueprint("bp", __name__)
     evts = []
 
-    @bp.before_app_first_request
-    def before_first_request():
-        evts.append("first")
+    with pytest.deprecated_call():
+
+        @bp.before_app_first_request
+        def before_first_request():
+            evts.append("first")
 
     @bp.before_app_request
     def before_app():
@@ -958,9 +960,43 @@ def test_unique_blueprint_names(app, client) -> None:
 
     app.register_blueprint(bp2, name="alt")  # different bp, different name, ok
 
+
+def test_blueprint_setup_after_registration_warns(app):
+    bp = flask.Blueprint("bp", __name__, static_folder="static")
+    child = flask.Blueprint("child", __name__)
+
     @bp.route("/")
     def index():
-        return flask.request.endpoint
+        return ""
+
+    bp.register_blueprint(child)
+    # Registering (including the static route and nested blueprints)
+    # must not warn.
+    app.register_blueprint(bp)
+    app.register_blueprint(bp, name="again")
+
+    with pytest.warns(UserWarning, match="setup method 'route'.*blueprint 'bp'"):
+
+        @bp.route("/late")
+        def late():
+            return ""
+
+    with pytest.warns(UserWarning, match="already been registered at least once"):
+        bp.before_request(lambda: None)
+
+    with pytest.warns(UserWarning, match="setup method 'app_template_filter'"):
+        bp.app_template_filter()(lambda x: x)
+
+
+def test_blueprint_registered_on_second_app_after_late_setup(app):
+    bp = flask.Blueprint("bp", __name__)
+    app.register_blueprint(bp)
+
+    with pytest.warns(UserWarning):
+
+        @bp.route("/")
+        def index():
+            return flask.request.endpoint
 
     app2 = flask.Flask(__name__)
     app2.register_blueprint(bp, url_prefix="/a")

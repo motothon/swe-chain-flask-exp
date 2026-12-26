@@ -240,3 +240,62 @@ def test_remove_method_from_parent(app, client):
     assert client.get("/").data == b"GET"
     assert client.post("/").status_code == 405
     assert sorted(View.methods) == ["GET"]
+
+
+def test_init_once(app, client):
+    n = 0
+
+    class CountInit(flask.views.View):
+        init_every_request = False
+
+        def __init__(self):
+            nonlocal n
+            n += 1
+
+        def dispatch_request(self):
+            return str(n)
+
+    app.add_url_rule("/", view_func=CountInit.as_view("index"))
+    assert client.get("/").data == b"1"
+    assert client.get("/").data == b"1"
+
+
+def test_init_every_request_default(app, client):
+    n = 0
+
+    class CountInit(flask.views.View):
+        def __init__(self, start):
+            nonlocal n
+            n += start
+
+        def dispatch_request(self):
+            return str(n)
+
+    assert flask.views.View.init_every_request is True
+    app.add_url_rule("/", view_func=CountInit.as_view("index", 1))
+    assert client.get("/").data == b"1"
+    assert client.get("/").data == b"2"
+
+
+def test_init_once_method_view_args_and_methods(app, client):
+    n = 0
+
+    class Api(flask.views.MethodView):
+        init_every_request = False
+
+        def __init__(self, prefix):
+            nonlocal n
+            n += 1
+            self.prefix = prefix
+
+        def get(self, name):
+            return f"{self.prefix} get {name} {n}"
+
+        def post(self, name):
+            return f"{self.prefix} post {name} {n}"
+
+    assert Api.methods == {"GET", "POST"}
+    app.add_url_rule("/<name>", view_func=Api.as_view("api", "p"))
+    assert client.get("/a").data == b"p get a 1"
+    assert client.post("/b").data == b"p post b 1"
+    assert client.put("/c").status_code == 405

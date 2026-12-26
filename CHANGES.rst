@@ -1,5 +1,66 @@
 .. currentmodule:: flask
 
+Version 2.2.0
+-------------
+
+Unreleased
+
+-   Merge some behavior from Werkzeug 2.2 and require ``Werkzeug>=2.2.0``.
+-   Add ``app.url_for``, ``app.redirect``, ``app.aborter`` and
+    ``app.make_aborter`` so applications can override URL building,
+    redirects and ``abort``. ``flask.url_for``, ``flask.redirect`` and
+    ``flask.abort`` call the current app's methods.
+-   Add a JSON provider interface, ``app.json`` and
+    ``app.json_provider_class``. The ``JSON_AS_ASCII``,
+    ``JSON_SORT_KEYS``, ``JSONIFY_MIMETYPE`` and
+    ``JSONIFY_PRETTYPRINT_REGULAR`` config keys, ``app.json_encoder``,
+    ``app.json_decoder``, the ``app`` argument to ``flask.json``
+    functions, ``JSONEncoder``, ``JSONDecoder``, ``htmlsafe_dumps`` and
+    ``htmlsafe_dump`` are deprecated.
+-   View functions can return lists, which are serialized as JSON, and
+    generators or iterators, which are streamed.
+-   Add ``stream_template`` and ``stream_template_string``.
+-   Add ``View.init_every_request`` to reuse one class-based view
+    instance for every request.
+-   Use ``contextvars`` to manage contexts. ``_app_ctx_stack`` and
+    ``_request_ctx_stack`` are deprecated, use ``g``, ``app_ctx`` or
+    ``request_ctx`` instead.
+-   Teardown always runs at the end of the request. Preserved contexts
+    for the debugger and test client are tracked separately.
+    ``app.propagate_exceptions`` is deprecated.
+-   The ``session_cookie_name``, ``send_file_max_age_default``,
+    ``use_x_sendfile``, ``propagate_exceptions`` and
+    ``templates_auto_reload`` app properties are deprecated, use the
+    config keys instead.
+-   Remove the deprecated ``attachment_filename``, ``cache_timeout``,
+    ``add_etags`` and ``filename`` arguments of ``send_file`` and
+    ``send_from_directory``, and ``RequestContext.g``.
+-   Calling setup methods after the app handled its first request
+    raises an error, and on a blueprint after it was registered shows a
+    warning. ``before_first_request`` and ``before_app_first_request``
+    are deprecated.
+-   Registering an error handler validates the exception class or HTTP
+    error code more strictly.
+-   ``SessionInterface.get_expiration_time`` returns a timezone-aware
+    UTC datetime.
+-   ``FLASK_ENV``, ``app.env`` and ``get_env`` are deprecated, use
+    ``FLASK_DEBUG`` or ``--debug`` to control debug mode. Setting
+    ``app.debug`` does not override a configured
+    ``TEMPLATES_AUTO_RELOAD``.
+-   Add ``--app``, ``--debug`` and ``--env-file`` options to the
+    ``flask`` CLI. ``FlaskGroup`` can be nested inside another Click
+    group. An app context is active for ``app.cli`` command and
+    parameter callbacks without ``@with_appcontext``.
+-   ``flask run`` always loads the app immediately; the
+    ``--eager-loading/--lazy-loading`` options are removed. Load errors
+    during a reload are shown without stopping the reloader. Calls to
+    ``app.run()`` are ignored while running through the ``flask`` CLI.
+-   The development server banner always shows the production warning
+    and no longer shows the environment or lazy loading state.
+-   Broaden the ``ResponseValue`` typing to allow lists, ``Mapping``
+    (``TypedDict``) and iterators.
+
+
 Version 2.1.3
 -------------
 

@@ -19,10 +19,11 @@ def test_error_handler_no_match(app, client):
         assert isinstance(e, CustomException)
         return "custom"
 
-    with pytest.raises(
-        AssertionError, match="Custom exceptions must be subclasses of Exception."
-    ):
+    with pytest.raises(ValueError, match="is not a subclass of Exception"):
         app.register_error_handler(UnacceptableCustomException, None)
+
+    with pytest.raises(TypeError, match="is an instance, not a class"):
+        app.register_error_handler(CustomException(), None)
 
     @app.errorhandler(500)
     def handle_500(e):
@@ -303,6 +304,9 @@ def test_specific_exception_handler_typed(app, client):
 
     app.register_error_handler(404, handle_404)
 
+    with pytest.raises(ValueError, match="is not a recognized HTTP error code"):
+        app.register_error_handler(999, handle_404)
+
     @app.route("/")
     def index():
         raise CustomError("detail")
@@ -311,9 +315,6 @@ def test_specific_exception_handler_typed(app, client):
     assert rv.status_code == 400
     assert rv.data == b"detail"
     assert client.get("/missing").data == b"nf"
-
-    with pytest.raises(KeyError):
-        app.register_error_handler(999, handle_404)
 
 
 def test_same_handler_multiple_exceptions(app, client):

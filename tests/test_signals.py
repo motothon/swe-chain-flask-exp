@@ -143,7 +143,7 @@ def test_appcontext_signals():
         with app.test_client() as c:
             rv = c.get("/")
             assert rv.data == b"Hello"
-            assert recorded == ["push"]
+            assert recorded == ["push", "pop"]
         assert recorded == ["push", "pop"]
     finally:
         flask.appcontext_pushed.disconnect(record_push, app)
@@ -190,7 +190,8 @@ def test_appcontext_tearing_down_signal():
         with app.test_client() as c:
             rv = c.get("/")
             assert rv.status_code == 500
-            assert recorded == []
-        assert recorded == [("tear_down", {"exc": None})]
+            assert len(recorded) == 1
+            assert isinstance(recorded[0][1]["exc"], ZeroDivisionError)
+        assert len(recorded) == 1
     finally:
         flask.appcontext_tearing_down.disconnect(record_teardown, app)
