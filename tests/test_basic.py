@@ -332,6 +332,11 @@ def test_session_using_session_settings(app, client):
         flask.session["testing"] = 42
         return "Hello World"
 
+    @app.route("/clear")
+    def clear():
+        flask.session.pop("testing", None)
+        return "Goodbye World"
+
     rv = client.get("/", "http://www.example.com:8080/test/")
     cookie = rv.headers["set-cookie"].lower()
     assert "domain=.example.com" in cookie
@@ -339,11 +344,6 @@ def test_session_using_session_settings(app, client):
     assert "secure" in cookie
     assert "httponly" not in cookie
     assert "samesite" in cookie
-
-    @app.route("/clear")
-    def clear():
-        flask.session.pop("testing", None)
-        return "Goodbye World"
 
     rv = client.get("/clear", "http://www.example.com:8080/test/")
     cookie = rv.headers["set-cookie"].lower()
@@ -968,10 +968,43 @@ def test_error_handling(app, client):
 
 
 def test_error_handler_unknown_code(app):
-    with pytest.raises(KeyError) as exc_info:
+    with pytest.raises(ValueError) as exc_info:
         app.register_error_handler(999, lambda e: ("999", 999))
 
     assert "Use a subclass" in exc_info.value.args[0]
+
+
+def test_error_handler_instance_rejected(app):
+    with pytest.raises(TypeError, match="is an instance, not a class"):
+        app.register_error_handler(ValueError(), lambda e: "")
+
+    with pytest.raises(TypeError, match="is an instance, not a class"):
+        app.register_error_handler(NotFound(), lambda e: "")
+
+
+def test_error_handler_not_exception_class(app):
+    class NotAnException:
+        pass
+
+    with pytest.raises(ValueError, match="is not a subclass of Exception"):
+        app.register_error_handler(NotAnException, lambda e: "")
+
+
+def test_error_handler_valid_registration(app, client):
+    @app.errorhandler(404)
+    def not_found(e):
+        return "missing", 404
+
+    @app.errorhandler(LookupError)
+    def lookup(e):
+        return "lookup", 500
+
+    @app.route("/lookup")
+    def raise_lookup():
+        raise KeyError("x")
+
+    assert client.get("/nope").data == b"missing"
+    assert client.get("/lookup").data == b"lookup"
 
 
 def test_error_handling_processing(app, client):
@@ -1280,6 +1313,82 @@ def test_response_types(app, client):
     assert rv.status_code == 201
 
 
+def test_response_list_and_generator(app, client):
+    @app.route("/list")
+    def from_list():
+        return ["a", 1, None]
+
+    @app.route("/list_status")
+    def from_list_status():
+        return [1, 2], 201
+
+    @app.route("/list_headers")
+    def from_list_headers():
+        return [], {"X-Foo": "Bar"}
+
+    @app.route("/list_full")
+    def from_list_full():
+        return ["x"], 202, [("X-Foo", "Baz")]
+
+    @app.route("/generator")
+    def from_generator():
+        def gen():
+            yield "Hello "
+            yield "World"
+
+        return gen()
+
+    @app.route("/generator_status")
+    def from_generator_status():
+        return (x for x in [b"a", b"b"]), 203, {"X-Gen": "1"}
+
+    @app.route("/iterator")
+    def from_iterator():
+        return iter(["one", "two"])
+
+    rv = client.get("/list")
+    assert rv.mimetype == "application/json"
+    assert rv.json == ["a", 1, None]
+
+    rv = client.get("/list_status")
+    assert rv.status_code == 201
+    assert rv.json == [1, 2]
+
+    rv = client.get("/list_headers")
+    assert rv.json == []
+    assert rv.headers["X-Foo"] == "Bar"
+
+    rv = client.get("/list_full")
+    assert rv.status_code == 202
+    assert rv.json == ["x"]
+    assert rv.headers["X-Foo"] == "Baz"
+
+    rv = client.get("/generator")
+    assert rv.status_code == 200
+    assert rv.mimetype == "text/html"
+    assert rv.data == b"Hello World"
+
+    rv = client.get("/generator_status")
+    assert rv.status_code == 203
+    assert rv.headers["X-Gen"] == "1"
+    assert rv.data == b"ab"
+
+    assert client.get("/iterator").data == b"onetwo"
+
+
+def test_response_generator_uses_request_context(app, client):
+    @app.route("/")
+    def index():
+        @flask.stream_with_context
+        def gen():
+            yield "Hello "
+            yield flask.request.args["name"]
+
+        return gen()
+
+    assert client.get("/?name=World").data == b"Hello World"
+
+
 def test_response_type_errors():
     app = flask.Flask(__name__)
     app.testing = True
@@ -1299,6 +1408,10 @@ def test_response_type_errors():
     @app.route("/bad_type")
     def from_bad_type():
         return True
+
+    @app.route("/set")
+    def from_set():
+        return {1, 2}
 
     @app.route("/bad_wsgi")
     def from_bad_wsgi():
@@ -1322,6 +1435,12 @@ def test_response_type_errors():
         assert "it was a bool" in str(e.value)
 
     pytest.raises(TypeError, c.get, "/bad_wsgi")
+
+    with pytest.raises(TypeError, match="dict, list, tuple"):
+        c.get("/bad_type")
+
+    with pytest.raises(TypeError, match="it was a set"):
+        c.get("/set")
 
 
 def test_make_response(app, req_ctx):
@@ -1363,7 +1482,7 @@ def test_make_response_with_response_instance(app, req_ctx):
 
 
 def test_jsonify_no_prettyprint(app, req_ctx):
-    app.config.update({"JSONIFY_PRETTYPRINT_REGULAR": False})
+    app.json.compact = True
     compressed_msg = b'{"msg":{"submsg":"W00t"},"msg2":"foobar"}\n'
     uncompressed_msg = {"msg": {"submsg": "W00t"}, "msg2": "foobar"}
 
@@ -1372,10 +1491,10 @@ def test_jsonify_no_prettyprint(app, req_ctx):
 
 
 def test_jsonify_prettyprint(app, req_ctx):
-    app.config.update({"JSONIFY_PRETTYPRINT_REGULAR": True})
+    app.json.compact = False
     compressed_msg = {"msg": {"submsg": "W00t"}, "msg2": "foobar"}
     pretty_response = (
-        b'{\n  "msg": {\n    "submsg": "W00t"\n  }, \n  "msg2": "foobar"\n}\n'
+        b'{\n  "msg": {\n    "submsg": "W00t"\n  },\n  "msg2": "foobar"\n}\n'
     )
 
     rv = flask.make_response(flask.jsonify(compressed_msg), 200)
@@ -1383,7 +1502,7 @@ def test_jsonify_prettyprint(app, req_ctx):
 
 
 def test_jsonify_mimetype(app, req_ctx):
-    app.config.update({"JSONIFY_MIMETYPE": "application/vnd.api+json"})
+    app.json.mimetype = "application/vnd.api+json"
     msg = {"msg": {"submsg": "W00t"}}
     rv = flask.make_response(flask.jsonify(msg), 200)
     assert rv.mimetype == "application/vnd.api+json"
@@ -1393,15 +1512,15 @@ def test_json_dump_dataclass(app, req_ctx):
     from dataclasses import make_dataclass
 
     Data = make_dataclass("Data", [("name", str)])
-    value = flask.json.dumps(Data("Flask"), app=app)
-    value = flask.json.loads(value, app=app)
+    value = app.json.dumps(Data("Flask"))
+    value = app.json.loads(value)
     assert value == {"name": "Flask"}
 
 
 def test_jsonify_args_and_kwargs_check(app, req_ctx):
     with pytest.raises(TypeError) as e:
         flask.jsonify("fake args", kwargs="fake")
-    assert "behavior undefined" in str(e.value)
+    assert "args or kwargs" in str(e.value)
 
 
 def test_url_generation(app, req_ctx):
@@ -1737,8 +1856,9 @@ def test_nonascii_pathinfo(app, client):
     assert rv.data == b"Hello World!"
 
 
-def test_debug_mode_complains_after_first_request(app, client):
-    app.debug = True
+@pytest.mark.parametrize("debug", [True, False])
+def test_setup_method_complains_after_first_request(app, client, debug):
+    app.debug = debug
 
     @app.route("/")
     def index():
@@ -1746,30 +1866,29 @@ def test_debug_mode_complains_after_first_request(app, client):
 
     assert not app.got_first_request
     assert client.get("/").data == b"Awesome"
-    with pytest.raises(AssertionError) as e:
 
-        @app.route("/foo")
-        def broken():
-            return "Meh"
+    with pytest.raises(AssertionError) as exc_info:
+        app.add_url_rule("/foo", endpoint="late")
 
-    assert "A setup function was called" in str(e.value)
+    assert "setup method 'add_url_rule'" in str(exc_info.value)
 
-    app.debug = False
+    with pytest.raises(AssertionError, match="setup method 'before_request'"):
+        app.before_request(lambda: None)
 
-    @app.route("/foo")
-    def working():
-        return "Meh"
+    with pytest.raises(AssertionError, match="setup method 'template_filter'"):
+        app.template_filter()(lambda x: x)
 
-    assert client.get("/foo").data == b"Meh"
     assert app.got_first_request
 
 
 def test_before_first_request_functions(app, client):
     got = []
 
-    @app.before_first_request
-    def foo():
-        got.append(42)
+    with pytest.deprecated_call():
+
+        @app.before_first_request
+        def foo():
+            got.append(42)
 
     client.get("/")
     assert got == [42]
@@ -1781,10 +1900,12 @@ def test_before_first_request_functions(app, client):
 def test_before_first_request_functions_concurrent(app, client):
     got = []
 
-    @app.before_first_request
-    def foo():
-        time.sleep(0.2)
-        got.append(42)
+    with pytest.deprecated_call():
+
+        @app.before_first_request
+        def foo():
+            time.sleep(0.2)
+            got.append(42)
 
     def get_and_assert():
         client.get("/")
@@ -1870,12 +1991,8 @@ def test_preserve_only_once(app, client):
         with pytest.raises(ZeroDivisionError):
             client.get("/fail")
 
-    assert flask._request_ctx_stack.top is not None
-    assert flask._app_ctx_stack.top is not None
-    # implicit appctx disappears too
-    flask._request_ctx_stack.top.pop()
-    assert flask._request_ctx_stack.top is None
-    assert flask._app_ctx_stack.top is None
+    assert not flask.request
+    assert not flask.current_app
 
 
 def test_preserve_remembers_exception(app, client):
@@ -1894,19 +2011,17 @@ def test_preserve_remembers_exception(app, client):
     def teardown_handler(exc):
         errors.append(exc)
 
-    # After this failure we did not yet call the teardown handler
+    # The teardown handler runs at the end of the failed request, even
+    # in debug mode.
     with pytest.raises(ZeroDivisionError):
         client.get("/fail")
-    assert errors == []
 
-    # But this request triggers it, and it's an error
-    client.get("/success")
-    assert len(errors) == 2
+    assert len(errors) == 1
     assert isinstance(errors[0], ZeroDivisionError)
 
-    # At this point another request does nothing.
+    # A following request gets its own teardown call without an error.
     client.get("/success")
-    assert len(errors) == 3
+    assert len(errors) == 2
     assert errors[1] is None
 
 
@@ -2114,3 +2229,35 @@ def test_app_freed_on_zero_refcount():
         assert weak() is None
     finally:
         gc.enable()
+
+
+def test_session_expiration_time_is_aware(app):
+    from datetime import timezone
+
+    app.config["PERMANENT_SESSION_LIFETIME"] = 3600
+    interface = app.session_interface
+
+    with app.test_request_context():
+        session = interface.open_session(app, flask.request)
+        assert interface.get_expiration_time(app, session) is None
+
+        session.permanent = True
+        before = datetime.now(timezone.utc)
+        expires = interface.get_expiration_time(app, session)
+        after = datetime.now(timezone.utc)
+
+    assert expires.tzinfo is not None
+    assert expires.utcoffset().total_seconds() == 0
+    assert before + app.permanent_session_lifetime <= expires
+    assert expires <= after + app.permanent_session_lifetime
+
+
+def test_permanent_session_cookie_expires(app, client):
+    @app.route("/")
+    def index():
+        flask.session.permanent = True
+        flask.session["a"] = 1
+        return ""
+
+    rv = client.get("/")
+    assert "Expires=" in rv.headers["Set-Cookie"]

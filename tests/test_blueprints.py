@@ -765,9 +765,11 @@ def test_app_request_processing(app, client):
     bp = flask.Blueprint("bp", __name__)
     evts = []
 
-    @bp.before_app_first_request
-    def before_first_request():
-        evts.append("first")
+    with pytest.deprecated_call():
+
+        @bp.before_app_first_request
+        def before_first_request():
+            evts.append("first")
 
     @bp.before_app_request
     def before_app():
@@ -1225,3 +1227,51 @@ def test_nested_cli_group_uses_registered_name(app) -> None:
 
     app.register_blueprint(bp, name="renamed")
     assert "renamed" in app.cli.commands
+
+
+def test_blueprint_setup_after_registration_warns(app, client):
+    bp = flask.Blueprint("bp", __name__)
+
+    @bp.route("/")
+    def index():
+        return "index"
+
+    app.register_blueprint(bp)
+
+    with pytest.warns(UserWarning, match="setup method 'add_url_rule'"):
+        bp.add_url_rule("/late", "late", lambda: "late")
+
+    with pytest.warns(UserWarning, match="setup method 'before_request'"):
+        bp.before_request(lambda: None)
+
+    with pytest.warns(UserWarning, match="registered at least once"):
+        bp.app_template_filter()(lambda x: x)
+
+    # existing behavior is unaffected
+    assert client.get("/").data == b"index"
+
+
+def test_blueprint_setup_before_registration_does_not_warn(app):
+    bp = flask.Blueprint("bp", __name__)
+
+    @bp.route("/")
+    def index():
+        return "index"
+
+    @bp.before_app_request
+    def before():
+        pass
+
+    # filterwarnings=error would fail if this warned
+    app.register_blueprint(bp)
+    app.register_blueprint(bp, name="again", url_prefix="/again")
+
+
+def test_blueprint_json_encoder_deprecated():
+    bp = flask.Blueprint("bp", __name__)
+
+    with pytest.deprecated_call():
+        assert bp.json_encoder is None
+
+    with pytest.deprecated_call():
+        assert bp.json_decoder is None

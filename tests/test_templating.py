@@ -388,12 +388,82 @@ def test_templates_auto_reload_debug_run(app, monkeypatch):
     monkeypatch.setattr(werkzeug.serving, "run_simple", run_simple_mock)
 
     app.run()
-    assert not app.templates_auto_reload
     assert not app.jinja_env.auto_reload
 
     app.run(debug=True)
-    assert app.templates_auto_reload
     assert app.jinja_env.auto_reload
+
+
+def test_templates_auto_reload_not_overridden_by_debug(app):
+    app.config["TEMPLATES_AUTO_RELOAD"] = False
+    assert not app.jinja_env.auto_reload
+    app.debug = True
+    assert not app.jinja_env.auto_reload
+
+    app.config["TEMPLATES_AUTO_RELOAD"] = None
+    app.debug = True
+    assert app.jinja_env.auto_reload
+    app.debug = False
+    assert not app.jinja_env.auto_reload
+
+
+def test_stream_template(app, client):
+    @app.route("/")
+    def index():
+        flask.g.name = "World"
+        return flask.stream_template_string(
+            "{{ greeting }} {{ g.name }} {{ request.args['x'] }}{% for i in items %}"
+            ",{{ i }}{% endfor %}",
+            greeting="Hello",
+            items=[1, 2],
+        )
+
+    @app.route("/file")
+    def from_file():
+        return flask.stream_template("context_template.html", value=23)
+
+    rv = client.get("/?x=1")
+    assert rv.data == b"Hello World 1,1,2"
+    rv = client.get("/file")
+    assert rv.data == b"<p>23|"
+
+
+def test_stream_template_is_lazy(app, app_ctx):
+    recorded = []
+
+    def record(sender, template, context):
+        recorded.append(template)
+
+    flask.template_rendered.connect(record, app)
+
+    try:
+        rv = flask.stream_template_string("{{ a }}{{ b }}", a="x", b="y")
+        assert recorded == []
+        assert next(rv) == "x"
+        assert "".join(rv) == "y"
+        assert len(recorded) == 1
+    finally:
+        flask.template_rendered.disconnect(record, app)
+
+
+def test_stream_template_requires_app_context():
+    with pytest.raises(RuntimeError, match="application context is active"):
+        flask.stream_template("simple_template.html")
+
+    with pytest.raises(RuntimeError, match="application context is active"):
+        flask.stream_template_string("{{ 1 }}")
+
+
+def test_stream_template_context_processor(app, client):
+    @app.context_processor
+    def inject():
+        return {"injected": "yes"}
+
+    @app.route("/")
+    def index():
+        return flask.Response(flask.stream_template_string("{{ injected }}"))
+
+    assert client.get("/").data == b"yes"
 
 
 def test_template_loader_debugging(test_apps, monkeypatch):

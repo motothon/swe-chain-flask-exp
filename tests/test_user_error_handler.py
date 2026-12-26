@@ -21,9 +21,7 @@ def test_error_handler_no_match(app, client):
         assert isinstance(e, CustomException)
         return "custom"
 
-    with pytest.raises(
-        AssertionError, match="Custom exceptions must be subclasses of Exception."
-    ):
+    with pytest.raises(ValueError, match="is not a subclass of Exception."):
         app.register_error_handler(UnacceptableCustomException, None)
 
     @app.errorhandler(500)

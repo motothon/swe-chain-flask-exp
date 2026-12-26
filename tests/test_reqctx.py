@@ -1,6 +1,7 @@
 import pytest
 
 import flask
+from flask.globals import request_ctx
 from flask.sessions import SecureCookieSessionInterface
 from flask.sessions import SessionInterface
 
@@ -111,7 +112,7 @@ def test_context_binding(app):
         assert index() == "Hello World!"
     with app.test_request_context("/meh"):
         assert meh() == "http://localhost/meh"
-    assert flask._request_ctx_stack.top is None
+    assert not flask.request
 
 
 def test_context_test(app):
@@ -147,7 +148,7 @@ class TestGreenletContextCopying:
         @app.route("/")
         def index():
             flask.session["fizz"] = "buzz"
-            reqctx = flask._request_ctx_stack.top.copy()
+            reqctx = request_ctx.copy()
 
             def g():
                 assert not flask.request
@@ -336,25 +337,56 @@ def test_copy_current_request_context_outside_request_context():
         flask.copy_current_request_context(f)
 
 
-def test_request_context_g_deprecated(app):
+def test_request_context_g_removed(app):
     with app.test_request_context() as ctx:
         flask.g.value = 1
 
-        with pytest.deprecated_call(match="'g' on the request context"):
-            assert ctx.g is flask._app_ctx_stack.top.g
+        with pytest.raises(AttributeError):
+            ctx.g  # noqa: B018
 
-        with pytest.deprecated_call(match="'g' on the request context"):
-            assert ctx.g.value == 1
+        assert flask.g.value == 1
 
-        new_g = app.app_ctx_globals_class()
-        new_g.value = 2
 
-        with pytest.deprecated_call(match="'g' on the request context"):
-            ctx.g = new_g
+def test_request_ctx_proxy(app):
+    assert not request_ctx
 
-        # the existing behavior of replacing g is preserved
-        assert flask.g.value == 2
-        assert flask._app_ctx_stack.top.g is new_g
+    with pytest.raises(RuntimeError, match="request context"):
+        request_ctx.request
+
+    with app.test_request_context("/path") as ctx:
+        assert request_ctx._get_current_object() is ctx
+        assert request_ctx.request.path == "/path"
+
+    assert not request_ctx
+
+
+def test_nested_request_contexts_restore(app):
+    with app.test_request_context("/outer"):
+        with app.test_request_context("/inner"):
+            assert flask.request.path == "/inner"
+
+        assert flask.request.path == "/outer"
+
+    assert not flask.request
+    assert not flask.current_app
+
+
+def test_teardown_runs_once_per_push_level(app):
+    buffer = []
+
+    @app.teardown_request
+    def teardown(exc):
+        buffer.append(exc)
+
+    ctx = app.test_request_context()
+
+    with ctx:
+        with ctx:
+            pass
+
+        assert buffer == []
+
+    assert buffer == [None]
 
 
 def test_context_manager_exit_without_exception(app):

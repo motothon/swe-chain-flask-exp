@@ -231,9 +231,61 @@ def test_session_lifetime():
 def test_send_file_max_age():
     app = flask.Flask(__name__)
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = 3600
-    assert app.send_file_max_age_default.seconds == 3600
+
+    with app.app_context():
+        assert app.get_send_file_max_age(None) == 3600
+
     app.config["SEND_FILE_MAX_AGE_DEFAULT"] = timedelta(hours=2)
-    assert app.send_file_max_age_default.seconds == 7200
+
+    with app.app_context():
+        assert app.get_send_file_max_age(None) == 7200
+
+    with pytest.deprecated_call():
+        assert app.send_file_max_age_default.seconds == 7200
+
+
+@pytest.mark.parametrize(
+    ("attr", "key", "value"),
+    [
+        ("session_cookie_name", "SESSION_COOKIE_NAME", "custom"),
+        ("use_x_sendfile", "USE_X_SENDFILE", True),
+        ("templates_auto_reload", "TEMPLATES_AUTO_RELOAD", True),
+    ],
+)
+def test_deprecated_config_attributes(attr, key, value):
+    app = flask.Flask(__name__)
+
+    with pytest.deprecated_call():
+        setattr(app, attr, value)
+
+    assert app.config[key] == value
+
+    with pytest.deprecated_call():
+        assert getattr(app, attr) == value
+
+
+def test_deprecated_propagate_exceptions():
+    app = flask.Flask(__name__)
+
+    with pytest.deprecated_call():
+        assert not app.propagate_exceptions
+
+    app.config["PROPAGATE_EXCEPTIONS"] = True
+
+    with pytest.deprecated_call():
+        assert app.propagate_exceptions
+
+
+def test_session_cookie_name_config(app, client):
+    app.config["SESSION_COOKIE_NAME"] = "custom_session"
+
+    @app.route("/")
+    def index():
+        flask.session["a"] = 1
+        return ""
+
+    rv = client.get("/")
+    assert "custom_session=" in rv.headers["Set-Cookie"]
 
 
 def test_get_namespace():

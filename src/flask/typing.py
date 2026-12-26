@@ -11,7 +11,9 @@ ResponseValue = t.Union[
     "Response",
     str,
     bytes,
-    t.Dict[str, t.Any],  # any jsonify-able dict
+    t.List[t.Any],
+    # Only dict is actually accepted, but Mapping allows for TypedDict.
+    t.Mapping[str, t.Any],
     t.Iterator[str],
     t.Iterator[bytes],
 ]

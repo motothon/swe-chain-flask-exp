@@ -1,5 +1,120 @@
 .. currentmodule:: flask
 
+Version 2.2.0
+-------------
+
+Unreleased
+
+-   Remove previously deprecated code.
+
+    -   Old names for some ``send_file`` parameters have been removed.
+        ``download_name`` replaces ``attachment_filename``, ``max_age``
+        replaces ``cache_timeout``, and ``etag`` replaces ``add_etags``.
+        Additionally, ``path`` replaces ``filename`` in
+        ``send_from_directory``.
+    -   The ``RequestContext.g`` property returning ``AppContext.g`` is
+        removed.
+
+-   Update Werkzeug dependency to >= 2.2.
+-   The app and request contexts are managed using Python context vars
+    directly rather than Werkzeug's ``LocalStack``. This should result
+    in better performance and memory use.
+
+    -   Extension maintainers, be aware that ``_app_ctx_stack.top``
+        and ``_request_ctx_stack.top`` are deprecated. Store data on
+        ``g`` instead using a unique prefix, like
+        ``g._extension_name_attr``.
+
+-   The ``FLASK_ENV`` environment variable and ``app.env`` attribute are
+    deprecated, removing the distinction between development and debug
+    mode. Debug mode should be controlled directly using the ``--debug``
+    option or ``app.run(debug=True)``.
+-   Some attributes that proxied config keys on ``app`` are deprecated:
+    ``session_cookie_name``, ``send_file_max_age_default``,
+    ``use_x_sendfile``, ``propagate_exceptions``, and
+    ``templates_auto_reload``. Use the relevant config keys instead.
+-   Add new customization points to the ``Flask`` app object for many
+    previously global behaviors.
+
+    -   ``flask.url_for`` will call ``app.url_for``.
+    -   ``flask.abort`` will call ``app.aborter``.
+        ``Flask.aborter_class`` and ``Flask.make_aborter`` can be used
+        to customize this aborter.
+    -   ``flask.redirect`` will call ``app.redirect``.
+    -   ``flask.json`` is an instance of ``JSONProvider``. A different
+        provider can be set to use a different JSON library.
+        ``flask.jsonify`` will call ``app.json.response``, other
+        functions in ``flask.json`` will call corresponding functions in
+        ``app.json``.
+
+-   JSON configuration is moved to attributes on the default
+    ``app.json`` provider. ``JSON_AS_ASCII``, ``JSON_SORT_KEYS``,
+    ``JSONIFY_MIMETYPE``, and ``JSONIFY_PRETTYPRINT_REGULAR`` are
+    deprecated.
+-   Setting custom ``json_encoder`` and ``json_decoder`` classes on the
+    app or a blueprint, and the corresponding ``json.JSONEncoder`` and
+    ``JSONDecoder`` classes, are deprecated. JSON behavior can now be
+    overridden using the ``app.json`` provider interface.
+-   ``json.htmlsafe_dumps`` and ``json.htmlsafe_dump`` are deprecated,
+    the function is built-in to Jinja now.
+-   Refactor ``register_error_handler`` to consolidate error checking.
+    Rewrite some error messages to be more consistent. Passing an
+    exception instance raises a ``TypeError``, a class that is not an
+    ``Exception`` subclass or an unknown status code raises a
+    ``ValueError``.
+-   The app and request contexts are no longer preserved past the end of
+    the request by delaying teardown. Instead, the test client and the
+    interactive debugger restore the contexts after teardown runs, so
+    ``request``, ``g``, and other context-local objects can still be
+    inspected. Teardown functions are always called at the end of a
+    request. A streamed response keeps its context until it is consumed
+    or closed. The ``preserve_context_on_exception`` attribute is
+    deprecated.
+-   ``Flask.before_first_request`` and
+    ``Blueprint.before_app_first_request`` are deprecated. Run setup
+    code when creating the application instead.
+-   Calling setup methods on an application after it has handled a
+    request raises an ``AssertionError``, regardless of debug mode.
+    Calling setup methods on a blueprint after it has been registered
+    shows a warning. In the next version, this will become an error.
+-   Typing for ``app.route`` and other view return types accepts
+    ``TypedDict``-based JSON objects, lists, and iterators.
+-   A list returned from a view function is converted to a JSON
+    response like a dict is.
+-   A generator or iterator returned from a view function is converted
+    to a streaming response.
+-   Add ``stream_template`` and ``stream_template_string`` functions to
+    render a template as a stream of pieces.
+-   A new implementation of context preservation during debugging and
+    testing.
+-   Add ``View.init_every_request`` attribute. If ``False``, the view
+    class is instantiated once, and the same instance is used for every
+    request.
+-   A ``flask.cli.FlaskGroup`` Click group can be nested as a
+    sub-command in a custom CLI.
+-   Add ``--app`` and ``--debug`` options to the ``flask`` CLI, instead
+    of requiring that ``FLASK_APP`` or ``FLASK_DEBUG`` are set in the
+    environment.
+-   Add an ``--env-file`` option to the ``flask`` CLI. This allows
+    specifying a dotenv file to load in addition to ``.env`` and
+    ``.flaskenv``. python-dotenv must be installed.
+-   It is no longer required to decorate custom CLI commands on
+    ``app.cli`` or ``blueprint.cli`` with ``@with_appcontext``, an app
+    context will already be active at that point.
+-   ``SessionInterface.get_expiration_time`` uses a timezone-aware
+    value.
+-   ``flask run`` no longer has the ``--eager-loading/--lazy-loading``
+    options. The app is always loaded eagerly the first time, then
+    lazily in the reloader. The reloader always prints errors
+    immediately but continues serving. Remove the internal
+    ``DispatchingApp`` middleware used by the previous implementation.
+-   ``app.run()`` called while the ``flask`` CLI is running the server
+    is ignored instead of starting another blocking server.
+-   The development server banner always shows the warning that it is
+    for development use only. The environment and lazy loading state
+    are no longer shown.
+
+
 Version 2.1.3
 -------------
 

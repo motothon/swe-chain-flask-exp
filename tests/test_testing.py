@@ -3,6 +3,7 @@ import pytest
 import werkzeug
 
 import flask
+from flask.globals import _cv_request
 from flask import appcontext_popped
 from flask.cli import ScriptInfo
 from flask.json import jsonify
@@ -111,7 +112,7 @@ def test_path_is_url(app):
 
 def test_environbuilder_json_dumps(app):
     """EnvironBuilder.json_dumps() takes settings from the app."""
-    app.config["JSON_AS_ASCII"] = False
+    app.json.ensure_ascii = False
     eb = EnvironBuilder(app, json="\u20ac")
     assert eb.input_stream.read().decode("utf8") == '"\u20ac"'
 
@@ -264,16 +265,20 @@ def test_test_client_calls_teardown_handlers(app, client):
     with client:
         assert called == []
         client.get("/")
-        assert called == []
+        # teardown runs at the end of the request, even though the
+        # context is preserved
+        assert called == [None]
+        assert flask.request.path == "/"
+
     assert called == [None]
 
     del called[:]
     with client:
         assert called == []
         client.get("/")
-        assert called == []
-        client.get("/")
         assert called == [None]
+        client.get("/")
+        assert called == [None, None]
     assert called == [None, None]
 
 
@@ -412,16 +417,92 @@ def test_cli_custom_obj(app):
 def test_client_pop_all_preserved(app, req_ctx, client):
     @app.route("/")
     def index():
-        # stream_with_context pushes a third context, preserved by client
-        return flask.Response(flask.stream_with_context("hello"))
+        # stream_with_context pushes a third context, preserved by response
+        return flask.stream_with_context("hello")
 
-    # req_ctx fixture pushed an initial context, not marked preserved
+    # req_ctx fixture pushed an initial context
     with client:
         # request pushes a second request context, preserved by client
-        client.get("/")
+        rv = client.get("/")
 
+    # close the response, releasing the context held by stream_with_context
+    rv.close()
     # only req_ctx fixture should still be pushed
-    assert flask._request_ctx_stack.top is req_ctx
+    assert _cv_request.get(None) is req_ctx
+
+
+def test_client_pop_all_preserved_close_inside_block(app, req_ctx, client):
+    @app.route("/")
+    def index():
+        return flask.stream_with_context("hello")
+
+    with client:
+        rv = client.get("/")
+        rv.close()
+
+    assert _cv_request.get(None) is req_ctx
+
+
+def test_preserved_contexts_are_isolated(app, client):
+    @app.route("/<name>")
+    def index(name):
+        flask.g.name = name
+        return name
+
+    with client:
+        client.get("/a")
+        assert flask.request.path == "/a"
+        assert flask.g.name == "a"
+        client.get("/b")
+        assert flask.request.path == "/b"
+        assert flask.g.name == "b"
+
+    assert not flask.request
+    assert not flask.current_app
+
+
+def test_preserved_context_after_exception(app, client):
+    called = []
+
+    @app.teardown_request
+    def teardown(exc):
+        called.append(exc)
+
+    @app.route("/")
+    def index():
+        flask.g.value = 42
+        raise ValueError("bad")
+
+    with client:
+        with pytest.raises(ValueError):
+            client.get("/?x=1")
+
+        assert len(called) == 1
+        assert flask.request.args["x"] == "1"
+
+    assert not flask.request
+
+
+def test_stream_context_torn_down_on_close(app, client):
+    called = []
+
+    @app.teardown_request
+    def teardown(exc):
+        called.append(exc)
+
+    @app.route("/")
+    def index():
+        def gen():
+            yield "Hello "
+            yield flask.request.args["name"]
+
+        return flask.stream_with_context(gen())
+
+    rv = client.get("/?name=World")
+    assert called == []
+    assert rv.data == b"Hello World"
+    rv.close()
+    assert called == [None]
 
 
 def test_as_tuple_removed(app, client):

@@ -1,6 +1,8 @@
 import pytest
 
 import flask
+from flask.globals import app_ctx
+from flask.globals import request_ctx
 
 
 def test_basic_url_generation(app):
@@ -29,14 +31,14 @@ def test_url_generation_without_context_fails():
 
 def test_request_context_means_app_context(app):
     with app.test_request_context():
-        assert flask.current_app._get_current_object() == app
-    assert flask._app_ctx_stack.top is None
+        assert flask.current_app._get_current_object() is app
+    assert not flask.current_app
 
 
 def test_app_context_provides_current_app(app):
     with app.app_context():
-        assert flask.current_app._get_current_object() == app
-    assert flask._app_ctx_stack.top is None
+        assert flask.current_app._get_current_object() is app
+    assert not flask.current_app
 
 
 def test_app_tearing_down(app):
@@ -175,11 +177,11 @@ def test_context_refcounts(app, client):
 
     @app.route("/")
     def index():
-        with flask._app_ctx_stack.top:
-            with flask._request_ctx_stack.top:
+        with app_ctx:
+            with request_ctx:
                 pass
-        env = flask._request_ctx_stack.top.request.environ
-        assert env["werkzeug.request"] is not None
+
+        assert flask.request.environ["werkzeug.request"] is not None
         return ""
 
     res = client.get("/")
@@ -222,3 +224,56 @@ def test_app_ctx_globals_arbitrary_attributes(app_ctx):
 
     with pytest.raises(AttributeError):
         del flask.g.missing
+
+
+def test_app_ctx_proxy(app):
+    with pytest.raises(RuntimeError, match="application context"):
+        app_ctx.app
+
+    with app.app_context() as ctx:
+        assert app_ctx._get_current_object() is ctx
+        assert flask.g._get_current_object() is ctx.g
+
+
+def test_deprecated_app_ctx_stack(app):
+    with pytest.deprecated_call():
+        stack = flask._app_ctx_stack
+
+    with app.app_context() as ctx:
+        with pytest.deprecated_call():
+            assert stack.top is ctx
+
+    with pytest.deprecated_call():
+        assert stack.top is None
+
+    with pytest.deprecated_call():
+        from flask.globals import _request_ctx_stack
+
+    with app.test_request_context() as ctx:
+        with pytest.deprecated_call():
+            assert _request_ctx_stack.top is ctx
+
+
+def test_nested_app_contexts_restore(app):
+    other = flask.Flask("other")
+
+    with app.app_context():
+        with other.app_context():
+            assert flask.current_app._get_current_object() is other
+
+        assert flask.current_app._get_current_object() is app
+
+    assert not flask.current_app
+
+
+def test_pop_wrong_app_context(app):
+    ctx1 = app.app_context()
+    ctx2 = app.app_context()
+    ctx1.push()
+    ctx2.push()
+
+    with pytest.raises(AssertionError, match="Popped wrong app context"):
+        ctx1.pop()
+
+    # the context var was still reset, clean up the remaining context
+    ctx2._cv_tokens.clear()
