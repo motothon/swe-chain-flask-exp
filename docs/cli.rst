@@ -87,6 +87,10 @@ If parentheses follow the factory name, their contents are parsed as
 Python literals and passed as arguments and keyword arguments to the
 function. This means that strings must still be in quotes.
 
+A factory found by name is called without any arguments. Flask does not
+pass the script info object to the factory. To pass arguments, give them
+explicitly in parentheses, for example ``FLASK_APP="hello:create_app('dev')"``.
+
 
 Run the Development Server
 --------------------------
@@ -224,6 +228,20 @@ separated with ``:``, or ``;`` on Windows.
           > flask run
            * Running on http://127.0.0.1:8000/
            * Detected change in '/path/to/file1', reloading
+
+
+Ignore files with the Reloader
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The reloader can also ignore files using :mod:`fnmatch` patterns with
+the ``--exclude-patterns`` option, or the ``FLASK_RUN_EXCLUDE_PATTERNS``
+environment variable. Multiple patterns are separated with ``:``, or
+``;`` on Windows. Files matching these patterns will not trigger a
+reload when they change, while other watched files still do.
+
+.. code-block:: text
+
+    $ flask run --exclude-patterns "*.tmp:logs/*"
 
 
 Debug Mode

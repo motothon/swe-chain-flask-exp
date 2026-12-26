@@ -83,6 +83,87 @@ def test_config_from_envvar(monkeypatch):
     common_object_test(app)
 
 
+def test_from_prefixed_env(monkeypatch):
+    monkeypatch.setenv("FLASK_STRING", "value")
+    monkeypatch.setenv("FLASK_BOOL", "true")
+    monkeypatch.setenv("FLASK_INT", "1")
+    monkeypatch.setenv("FLASK_FLOAT", "1.2")
+    monkeypatch.setenv("FLASK_LIST", "[1, 2]")
+    monkeypatch.setenv("FLASK_DICT", '{"k": "v"}')
+    monkeypatch.setenv("NOT_FLASK_OTHER", "other")
+
+    app = flask.Flask(__name__)
+    assert app.config.from_prefixed_env() is True
+
+    assert app.config["STRING"] == "value"
+    assert app.config["BOOL"] is True
+    assert app.config["INT"] == 1
+    assert app.config["FLOAT"] == 1.2
+    assert app.config["LIST"] == [1, 2]
+    assert app.config["DICT"] == {"k": "v"}
+    assert "OTHER" not in app.config
+    assert "NOT_FLASK_OTHER" not in app.config
+
+
+def test_from_prefixed_env_custom_prefix(monkeypatch):
+    monkeypatch.setenv("FLASK_A", "a")
+    monkeypatch.setenv("NOT_FLASK_A", "b")
+
+    app = flask.Flask(__name__)
+    app.config.from_prefixed_env("NOT_FLASK")
+
+    assert app.config["A"] == "b"
+
+
+def test_from_prefixed_env_custom_loads(monkeypatch):
+    monkeypatch.setattr("os.environ", {"FLASK_A": "a", "FLASK_B": "b"})
+
+    app = flask.Flask(__name__)
+    app.config.from_prefixed_env(loads=str.upper)
+
+    assert app.config["A"] == "A"
+    assert app.config["B"] == "B"
+
+
+def test_from_prefixed_env_malformed_value(monkeypatch):
+    monkeypatch.setattr(
+        "os.environ", {"FLASK_BAD_LIST": "[1, 2", "FLASK_BAD_DICT": "{'k': 1}"}
+    )
+
+    app = flask.Flask(__name__)
+    app.config.from_prefixed_env()
+
+    assert app.config["BAD_LIST"] == "[1, 2"
+    assert app.config["BAD_DICT"] == "{'k': 1}"
+
+
+def test_from_prefixed_env_nested(monkeypatch):
+    # Use a plain dict so key case is preserved on all platforms.
+    monkeypatch.setattr(
+        "os.environ",
+        {
+            "FLASK_EXIST__ok": "other",
+            "FLASK_EXIST__inner__ik": "2",
+            "FLASK_EXIST__new__more": '{"k": false}',
+            "FLASK_NEW__K": "v",
+        },
+    )
+
+    app = flask.Flask(__name__)
+    app.config["EXIST"] = {"ok": "value", "flag": True, "inner": {"ik": 1}}
+    app.config["UNRELATED"] = "keep"
+    app.config.from_prefixed_env()
+
+    assert app.config["EXIST"] == {
+        "ok": "other",
+        "flag": True,
+        "inner": {"ik": 2},
+        "new": {"more": {"k": False}},
+    }
+    assert app.config["NEW"] == {"K": "v"}
+    assert app.config["UNRELATED"] == "keep"
+
+
 def test_config_from_envvar_missing(monkeypatch):
     monkeypatch.setattr("os.environ", {"FOO_SETTINGS": "missing.cfg"})
     with pytest.raises(IOError) as e:
@@ -190,21 +271,6 @@ def test_from_pyfile_weird_encoding(tmpdir, encoding):
     assert value == "föö"
 
 
-def test_config_from_json_deprecated():
+def test_config_from_json_removed():
     app = flask.Flask(__name__)
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-
-    with pytest.deprecated_call():
-        app.config.from_json(os.path.join(current_dir, "static", "config.json"))
-
-    common_object_test(app)
-
-
-def test_config_from_json_missing_silent():
-    app = flask.Flask(__name__)
-
-    with pytest.deprecated_call():
-        assert not app.config.from_json("missing.json", silent=True)
-
-    with pytest.deprecated_call(), pytest.raises(OSError):
-        app.config.from_json("missing.json")
+    assert not hasattr(app.config, "from_json")

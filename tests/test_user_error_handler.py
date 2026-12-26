@@ -314,3 +314,39 @@ def test_specific_exception_handler_typed(app, client):
 
     with pytest.raises(KeyError):
         app.register_error_handler(999, handle_404)
+
+
+def test_same_handler_multiple_exceptions(app, client):
+    class ErrorA(Exception):
+        pass
+
+    class ErrorB(Exception):
+        pass
+
+    bp = flask.Blueprint("bp", __name__)
+
+    def handle(e: "ErrorA | ErrorB"):
+        return type(e).__name__, 418
+
+    app.register_error_handler(ErrorA, handle)
+    app.errorhandler(ErrorB)(handle)
+    bp.app_errorhandler(Forbidden)(handle)
+    app.register_blueprint(bp)
+
+    @app.route("/a")
+    def a():
+        raise ErrorA()
+
+    @app.route("/b")
+    def b():
+        raise ErrorB()
+
+    @app.route("/f")
+    def f():
+        flask.abort(403)
+
+    assert client.get("/a").data == b"ErrorA"
+    assert client.get("/b").data == b"ErrorB"
+    rv = client.get("/f")
+    assert rv.status_code == 418
+    assert rv.data == b"Forbidden"

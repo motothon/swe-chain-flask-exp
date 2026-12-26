@@ -459,3 +459,33 @@ def test_default_json_classes_not_passed(app, monkeypatch):
     calls.clear()
     assert json.loads(json.dumps({"a": 1})) == {"a": 1}
     assert calls == [("dumps", flask.json.JSONEncoder), ("loads", None)]
+
+
+def test_json_dataclass(app, app_ctx):
+    import dataclasses
+
+    @dataclasses.dataclass
+    class Data:
+        name: str
+        value: int
+
+    assert json.loads(json.dumps(Data("a", 1))) == {"name": "a", "value": 1}
+
+
+def test_json_encoding_argument_removed(app, app_ctx):
+    with pytest.raises(TypeError):
+        json.dumps({"a": 1}, encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        json.loads('{"a": 1}', encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        json.dump({"a": 1}, io.StringIO(), encoding="utf-8")
+
+    with pytest.raises(TypeError):
+        json.load(io.StringIO('{"a": 1}'), encoding="utf-8")
+
+
+def test_json_dump_binary_file_removed(app, app_ctx):
+    with pytest.raises(TypeError):
+        json.dump({"a": 1}, io.BytesIO())

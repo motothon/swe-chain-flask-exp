@@ -1,6 +1,5 @@
 import gc
 import re
-import sys
 import time
 import uuid
 import weakref
@@ -15,6 +14,7 @@ from werkzeug.exceptions import Forbidden
 from werkzeug.exceptions import NotFound
 from werkzeug.http import parse_date
 from werkzeug.routing import BuildError
+from werkzeug.routing import RequestRedirect
 
 import flask
 
@@ -1323,7 +1323,6 @@ def test_jsonify_mimetype(app, req_ctx):
     assert rv.mimetype == "application/vnd.api+json"
 
 
-@pytest.mark.skipif(sys.version_info < (3, 7), reason="requires Python >= 3.7")
 def test_json_dump_dataclass(app, req_ctx):
     from dataclasses import make_dataclass
 
@@ -1448,7 +1447,6 @@ def test_static_url_empty_path_default(app):
     rv.close()
 
 
-@pytest.mark.skipif(sys.version_info < (3, 6), reason="requires Python >= 3.6")
 def test_static_folder_with_pathlib_path(app):
     from pathlib import Path
 
@@ -1723,28 +1721,37 @@ def test_before_first_request_functions_concurrent(app, client):
     assert app.got_first_request
 
 
-def test_routing_redirect_debugging(app, client):
+def test_routing_redirect_debugging(monkeypatch, app, client):
     app.debug = True
 
-    @app.route("/foo/", methods=["GET", "POST"])
-    def foo():
-        return "success"
+    @app.route("/user/", methods=["GET", "POST"])
+    def user():
+        return flask.request.form["status"]
 
-    with client:
-        with pytest.raises(AssertionError) as e:
-            client.post("/foo", data={})
-        assert "http://localhost/foo/" in str(e.value)
-        assert "Make sure to directly send your POST-request to this URL" in str(
-            e.value
-        )
+    # default redirect code (308) preserves form data
+    rv = client.post("/user", data={"status": "success"}, follow_redirects=True)
+    assert rv.data == b"success"
 
-        rv = client.get("/foo", data={}, follow_redirects=True)
-        assert rv.data == b"success"
+    monkeypatch.setattr(RequestRedirect, "code", 307)
+    rv = client.post("/user", data={"status": "success"}, follow_redirects=True)
+    assert rv.data == b"success"
+
+    # 301 and 302 raise an error in debug mode
+    for code in (301, 302):
+        monkeypatch.setattr(RequestRedirect, "code", code)
+
+        with client:
+            with pytest.raises(AssertionError) as e:
+                client.post("/user", data={"status": "error"})
+
+            assert "http://localhost/user/" in str(e.value)
+            assert "Make sure to directly send your POST-request to this URL" in str(
+                e.value
+            )
 
     app.debug = False
-    with client:
-        rv = client.post("/foo", data={}, follow_redirects=True)
-        assert rv.data == b"success"
+    rv = client.post("/user", data={"status": "error"})
+    assert rv.status_code == 302
 
 
 def test_route_decorator_custom_endpoint(app, client):
@@ -2043,3 +2050,41 @@ def test_copy_current_request_context_outside_request_context():
         @flask.copy_current_request_context
         def f():
             pass
+
+
+def test_async_no_werkzeug_contextvar_fallback_check(app, client, monkeypatch):
+    pytest.importorskip("asgiref")
+
+    class FakeContextVar:
+        pass
+
+    FakeContextVar.__module__ = "werkzeug.local"
+    monkeypatch.setattr(flask.app, "ContextVar", FakeContextVar, raising=False)
+
+    @app.route("/")
+    async def index():
+        return "async"
+
+    assert client.get("/").data == b"async"
+
+
+def test_redirect_location_relative(app, client):
+    @app.route("/relative")
+    def relative():
+        return flask.redirect(flask.url_for("target"))
+
+    @app.route("/absolute")
+    def absolute():
+        return flask.redirect("https://example.com/target")
+
+    @app.route("/target")
+    def target():
+        return "target"
+
+    rv = client.get("/relative")
+    assert rv.status_code == 302
+    assert rv.headers["Location"] == "/target"
+    assert client.get("/relative", follow_redirects=True).data == b"target"
+
+    rv = client.get("/absolute")
+    assert rv.headers["Location"] == "https://example.com/target"

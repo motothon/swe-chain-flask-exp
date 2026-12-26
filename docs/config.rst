@@ -556,6 +556,35 @@ Notice that any value besides an empty string will be interpreted as a boolean
 ``True`` value in Python, which requires care if an environment explicitly sets
 values intended to be ``False``.
 
+Flask can also load environment variables that start with a specific
+prefix into the config automatically, using
+:meth:`~flask.Config.from_prefixed_env`. By default, variables starting
+with ``FLASK_`` are loaded, and the prefix is dropped from the key.
+
+.. code-block:: text
+
+    $ export FLASK_SECRET_KEY="5f352379324c22463451387a0aec5d2f"
+    $ export FLASK_MAIL_ENABLED=false
+    $ export FLASK_SQLALCHEMY_ENGINE_OPTIONS__pool_size=10
+
+.. code-block:: python
+
+    app.config.from_prefixed_env()
+    app.config["SECRET_KEY"]  # "5f352379324c22463451387a0aec5d2f"
+    app.config["MAIL_ENABLED"]  # False
+
+Each value is passed to :func:`json.loads` to try to convert it to a
+more specific type, such as a boolean, number, list, or dict. If the
+value can't be parsed, it is kept as a string. A different loading
+function can be passed with the ``loads`` argument, and a different
+prefix with the ``prefix`` argument.
+
+Items in nested dicts can be set by separating the keys with a double
+underscore (``__``). Any intermediate dicts that don't exist are
+created. Existing config values that are not mentioned by an
+environment variable are left unchanged. Keep in mind that environment
+variable names are case-insensitive on Windows.
+
 Make sure to load the configuration very early on, so that extensions have the
 ability to access the configuration when starting up.  There are other methods
 on the config object as well to load from individual files.  For a complete

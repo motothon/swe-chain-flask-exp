@@ -113,12 +113,32 @@ class TestSendfile:
             os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
         )
 
-        with pytest.deprecated_call():
+        with pytest.deprecated_call(match="Flask 2.2"):
             rv = flask.send_from_directory("static", filename="hello.txt")
 
         rv.direct_passthrough = False
         assert rv.data.strip() == b"Hello Subdomain"
         rv.close()
+
+    @pytest.mark.parametrize(
+        ("kwargs", "message"),
+        [
+            ({"attachment_filename": "a.txt"}, "download_name"),
+            ({"cache_timeout": 10}, "max_age"),
+            ({"add_etags": False}, "etag"),
+        ],
+    )
+    def test_send_file_old_names_deprecated(self, app, req_ctx, kwargs, message):
+        with pytest.deprecated_call(match=f"'{message}'.*Flask 2.2"):
+            rv = flask.send_file(io.BytesIO(b"x"), mimetype="text/plain", **kwargs)
+
+        rv.direct_passthrough = False
+        assert rv.data == b"x"
+        rv.close()
+
+    def test_removed_helpers(self):
+        assert not hasattr(flask.helpers, "safe_join")
+        assert not hasattr(flask.helpers, "total_seconds")
 
 
 class TestUrlFor:

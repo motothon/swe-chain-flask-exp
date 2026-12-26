@@ -33,8 +33,6 @@ ResponseReturnValue = t.Union[
     "WSGIApplication",
 ]
 
-GenericException = t.TypeVar("GenericException", bound=Exception)
-
 AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints are named
 AfterRequestCallable = t.Callable[["Response"], "Response"]
 BeforeFirstRequestCallable = t.Callable[[], None]
@@ -47,13 +45,14 @@ TemplateTestCallable = t.Callable[..., bool]
 URLDefaultCallable = t.Callable[[str, dict], None]
 URLValuePreprocessorCallable = t.Callable[[t.Optional[str], t.Optional[dict]], None]
 
-# Generic over the handled exception so a handler registered for a
-# specific exception class can annotate its argument with that class.
-# Use ``ErrorHandlerCallable[Exception]`` where any handler is stored.
-ErrorHandlerCallable = t.Callable[[GenericException], ResponseReturnValue]
+# This should take Exception, but that either breaks typing the argument
+# with a specific exception, or decorating multiple times with different
+# exceptions (and using a union type on the argument).
+ErrorHandlerCallable = t.Callable[[t.Any], ResponseReturnValue]
 
 # TypeVars used by decorators so the decorated function keeps its type.
 F = t.TypeVar("F", bound=t.Callable[..., t.Any])
 T_template_filter = t.TypeVar("T_template_filter", bound=TemplateFilterCallable)
 T_template_global = t.TypeVar("T_template_global", bound=TemplateGlobalCallable)
 T_template_test = t.TypeVar("T_template_test", bound=TemplateTestCallable)
+T_error_handler = t.TypeVar("T_error_handler", bound=ErrorHandlerCallable)

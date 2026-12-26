@@ -19,6 +19,13 @@ def test_aborting(app):
 
     with app.test_client() as c:
         rv = c.get("/")
-        assert rv.headers["Location"] == "http://localhost/test"
+        location_parts = rv.headers["Location"].rpartition("/")
+
+        if location_parts[0]:
+            # abort() wraps Werkzeug's own response class, which still
+            # makes the Location absolute with Werkzeug < 2.1.
+            assert location_parts[0] == "http://localhost"
+
+        assert location_parts[2] == "test"
         rv = c.get("/test")
         assert rv.data == b"42"

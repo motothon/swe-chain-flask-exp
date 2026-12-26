@@ -8,6 +8,7 @@ from flask.cli import ScriptInfo
 from flask.json import jsonify
 from flask.testing import EnvironBuilder
 from flask.testing import FlaskCliRunner
+from flask.testing import FlaskClient
 
 try:
     import blinker
@@ -424,19 +425,7 @@ def test_client_pop_all_preserved(app, req_ctx, client):
     assert flask._request_ctx_stack.top is req_ctx
 
 
-def test_as_tuple_deprecated(app, client):
-    @app.route("/")
-    def index():
-        return "ok"
-
-    with pytest.deprecated_call(match="as_tuple"):
-        environ, rv = client.get("/", as_tuple=True)
-
-    assert rv.data == b"ok"
-    assert environ["PATH_INFO"] == "/"
-
-
-def test_no_as_tuple_returns_response_with_environ(app, client, recwarn):
+def test_response_has_request_environ(app, client):
     @app.route("/")
     def index():
         return "ok"
@@ -444,4 +433,45 @@ def test_no_as_tuple_returns_response_with_environ(app, client, recwarn):
     rv = client.get("/")
     assert rv.data == b"ok"
     assert rv.request.environ["PATH_INFO"] == "/"
-    assert not [w for w in recwarn.list if "as_tuple" in str(w.message)]
+
+
+def test_as_tuple_removed(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    with pytest.raises(TypeError):
+        client.get("/", as_tuple=True)
+
+
+def test_client_open_override_follow_redirects(app):
+    class CustomClient(FlaskClient):
+        def open(self, *args, **kwargs):
+            kwargs.setdefault("environ_overrides", {})["HTTP_X_CUSTOM"] = "1"
+            return super().open(*args, **kwargs)
+
+    @app.route("/redirect")
+    def redirect_view():
+        return flask.redirect("/target")
+
+    @app.route("/target")
+    def target():
+        return {
+            "custom": flask.request.headers.get("X-Custom"),
+            "remote": flask.request.remote_addr,
+            "preserved": flask.request.environ.get("flask._preserve_context"),
+        }
+
+    app.test_client_class = CustomClient
+    client = app.test_client()
+    rv = client.get("/redirect", follow_redirects=True)
+    assert rv.status_code == 200
+    assert rv.request.path == "/target"
+    assert rv.json["custom"] == "1"
+    assert rv.json["remote"] == "127.0.0.1"
+    assert rv.json["preserved"] is False
+
+    with client:
+        rv = client.get("/redirect", follow_redirects=True)
+        assert rv.json["preserved"] is True
+        assert flask.request.path == "/target"

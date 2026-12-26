@@ -178,7 +178,6 @@ class FlaskClient(Client):
         follow_redirects: bool = False,
         **kwargs: t.Any,
     ) -> "Response":
-        as_tuple = kwargs.pop("as_tuple", None)
         # Same logic as super.open, but apply environ_base and preserve_context.
         request = None
 
@@ -189,7 +188,9 @@ class FlaskClient(Client):
                 "flask._preserve_context": self.preserve_context,
             }
 
-        if not kwargs and len(args) == 1:
+        if args and isinstance(
+            args[0], (werkzeug.test.EnvironBuilder, dict, BaseRequest)
+        ):
             arg = args[0]
 
             if isinstance(arg, werkzeug.test.EnvironBuilder):
@@ -213,23 +214,6 @@ class FlaskClient(Client):
             finally:
                 builder.close()
 
-        if as_tuple is not None:
-            import warnings
-
-            warnings.warn(
-                "The 'as_tuple' parameter is deprecated and will be"
-                " removed in Werkzeug 2.1 and Flask 2.1. Use"
-                " 'response.request.environ' instead.",
-                DeprecationWarning,
-                stacklevel=3,
-            )
-            return super().open(  # type: ignore
-                request,
-                as_tuple=as_tuple,
-                buffered=buffered,
-                follow_redirects=follow_redirects,
-            )
-
         return super().open(
             request,
             buffered=buffered,
@@ -243,7 +227,10 @@ class FlaskClient(Client):
         return self
 
     def __exit__(
-        self, exc_type: type, exc_value: BaseException, tb: TracebackType
+        self,
+        exc_type: t.Optional[type],
+        exc_value: t.Optional[BaseException],
+        tb: t.Optional[TracebackType],
     ) -> None:
         self.preserve_context = False
 

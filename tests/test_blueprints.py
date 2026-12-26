@@ -948,8 +948,8 @@ def test_unique_blueprint_names(app, client) -> None:
 
     app.register_blueprint(bp)
 
-    with pytest.warns(UserWarning):
-        app.register_blueprint(bp)  # same bp, same name, warning
+    with pytest.raises(ValueError, match="name="):
+        app.register_blueprint(bp)  # same bp, same name, error
 
     app.register_blueprint(bp, name="again")  # same bp, different name, ok
 
@@ -957,6 +957,17 @@ def test_unique_blueprint_names(app, client) -> None:
         app.register_blueprint(bp2)  # different bp, same name, error
 
     app.register_blueprint(bp2, name="alt")  # different bp, different name, ok
+
+    @bp.route("/")
+    def index():
+        return flask.request.endpoint
+
+    app2 = flask.Flask(__name__)
+    app2.register_blueprint(bp, url_prefix="/a")
+    app2.register_blueprint(bp, url_prefix="/b", name="b2")
+    client2 = app2.test_client()
+    assert client2.get("/a/").data == b"bp.index"
+    assert client2.get("/b/").data == b"b2.index"
 
 
 def test_dotted_registration_name_not_allowed(app):
