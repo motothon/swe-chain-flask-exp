@@ -991,7 +991,7 @@ def test_packaging_metadata():
     project = data["project"]
     assert project["requires-python"] == ">=3.8"
     deps = {r.split(">=")[0]: r for r in project["dependencies"]}
-    assert deps["Werkzeug"] == "Werkzeug>=2.3.0"
+    assert deps["Werkzeug"] == "Werkzeug>=2.3.3"
     assert deps["Jinja2"] == "Jinja2>=3.1.2"
     assert deps["itsdangerous"] == "itsdangerous>=2.1.2"
     assert deps["click"] == "click>=8.1.3"

@@ -1,3 +1,4 @@
+import inspect
 import typing as t
 from contextlib import contextmanager
 from contextlib import ExitStack
@@ -211,16 +212,14 @@ class FlaskClient(Client):
             server_name = ctx.request.host.partition(":")[0]
             set_cookies = resp.headers.getlist("Set-Cookie")
 
-            try:
+            update = self._update_cookies_from_response  # type: ignore
+
+            if "path" in inspect.signature(update).parameters:
                 # Werkzeug >= 2.3.3
-                self._update_cookies_from_response(  # type: ignore
-                    server_name, ctx.request.path, set_cookies
-                )
-            except TypeError:
+                update(server_name, ctx.request.path, set_cookies)
+            else:
                 # Werkzeug >= 2.3.0, < 2.3.3
-                self._update_cookies_from_response(  # type: ignore
-                    server_name, set_cookies
-                )
+                update(server_name, set_cookies)
         else:
             headers = resp.get_wsgi_headers(ctx.request.environ)
             self.cookie_jar.extract_wsgi(ctx.request.environ, headers)  # type: ignore

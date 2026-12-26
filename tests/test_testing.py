@@ -225,6 +225,59 @@ def test_session_transaction_needs_cookies(app):
     assert "cookies" in str(e.value)
 
 
+def test_session_transaction_new_cookie_api(app):
+    """Simulate the Werkzeug >= 2.3.3 cookie API, where updating cookies
+    from a response takes the request path.
+    """
+    from flask.testing import FlaskClient
+
+    calls = []
+
+    class NewApiClient(FlaskClient):
+        def __init__(self, *args, use_cookies=True, **kwargs):
+            super().__init__(*args, use_cookies=use_cookies, **kwargs)
+            self._cookies = {} if use_cookies else None
+
+        def _add_cookies_to_wsgi(self, environ):
+            if self._cookies:
+                environ["HTTP_COOKIE"] = "; ".join(
+                    f"{k}={v}" for k, v in self._cookies.items()
+                )
+
+        def _update_cookies_from_response(self, server_name, path, headers):
+            calls.append((server_name, path))
+
+            for header in headers:
+                key, _, rest = header.partition("=")
+                value = rest.split(";", 1)[0]
+
+                if value and "Expires=Thu, 01 Jan 1970" not in header:
+                    self._cookies[key] = value
+                else:
+                    self._cookies.pop(key, None)
+
+    app.test_client_class = NewApiClient
+    client = app.test_client()
+
+    with client.session_transaction("/sub/path") as sess:
+        sess["foo"] = "bar"
+
+    assert calls == [("localhost", "/sub/path")]
+    assert "session" in client._cookies
+
+    with client.session_transaction() as sess:
+        assert sess["foo"] == "bar"
+        sess.pop("foo")
+
+    assert "session" not in client._cookies
+
+    c = app.test_client(use_cookies=False)
+
+    with pytest.raises(TypeError, match="Cookies are disabled"):
+        with c.session_transaction():
+            pass
+
+
 def test_test_client_context_binding(app, client):
     app.testing = False
 

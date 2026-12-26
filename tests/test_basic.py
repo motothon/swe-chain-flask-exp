@@ -671,8 +671,8 @@ def test_session_vary_cookie(app, client):
     # clearing the session accesses it
     expect("/clear")
     client.get("/set")
-    # deleting the cookie without accessing the session doesn't set Vary
-    expect("/clear-not-accessed", None)
+    # even if the session wasn't accessed, deleting the cookie sets Vary
+    expect("/clear-not-accessed")
 
 
 def test_session_refresh_vary(app, client):
@@ -688,11 +688,13 @@ def test_session_refresh_vary(app, client):
 
     rv = client.get("/login")
     assert rv.headers["Vary"] == "Cookie"
-    # SESSION_REFRESH_EACH_REQUEST sets the cookie on every request, but
-    # the view didn't access the session, so Vary is not set.
+    # SESSION_REFRESH_EACH_REQUEST sets the cookie on every request, even
+    # if the view didn't access the session. Refreshing the cookie also
+    # sets Vary: Cookie.
     rv = client.get("/ignored")
     assert "Set-Cookie" in rv.headers
-    assert "Vary" not in rv.headers
+    assert rv.headers["Vary"] == "Cookie"
+    assert len(rv.headers.get_all("Vary")) == 1
 
 
 def test_flashes(app, req_ctx):
