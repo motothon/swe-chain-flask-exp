@@ -304,6 +304,12 @@ class Flask(Scaffold):
     .. versionadded:: 2.2
     """
 
+    # Returned by the deprecated ``json_encoder`` and ``json_decoder``
+    # attributes when they are not set, so extensions that read them
+    # keep working. Blueprints default to ``None`` to use the app's.
+    _default_json_encoder = json.JSONEncoder
+    _default_json_decoder = json.JSONDecoder
+
     #: The class used by :meth:`make_aborter` to create the object
     #: assigned to :attr:`aborter`, which is called by
     #: :func:`flask.abort`.

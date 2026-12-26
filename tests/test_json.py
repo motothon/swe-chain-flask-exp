@@ -688,3 +688,91 @@ def test_test_client_response_json_uses_app_provider(app, client):
 
     app.json = _ReprProvider(app)
     assert client.get("/").json == {"loaded": "dumped:{'a': 1}"}
+
+
+def test_default_json_coder_attrs_usable(app):
+    # Legacy extensions read the deprecated attributes and use them
+    # without the app having customized them.
+    import json as stdlib_json
+
+    with pytest.deprecated_call():
+        encoder = app.json_encoder
+
+    with pytest.deprecated_call():
+        decoder = app.json_decoder
+
+    assert encoder is flask.json.JSONEncoder
+    assert decoder is flask.json.JSONDecoder
+
+    class LegacyEncoder(encoder):
+        pass
+
+    with pytest.deprecated_call():
+        assert stdlib_json.dumps({"a": uuid.UUID(int=1)}, cls=LegacyEncoder) == (
+            '{"a": "00000000-0000-0000-0000-000000000001"}'
+        )
+
+    with pytest.deprecated_call():
+        assert stdlib_json.loads('{"a": 1}', cls=decoder) == {"a": 1}
+
+
+def test_blueprint_json_coder_attrs_default_none(app, client):
+    bp = flask.Blueprint("bp", __name__)
+
+    with pytest.deprecated_call():
+        assert bp.json_encoder is None
+
+    with pytest.deprecated_call():
+        assert bp.json_decoder is None
+
+    class AppEncoder(flask.json.JSONEncoder):
+        def default(self, o):
+            return "app"
+
+    class BpEncoder(flask.json.JSONEncoder):
+        def default(self, o):
+            return "bp"
+
+    other = flask.Blueprint("other", __name__)
+
+    with pytest.deprecated_call():
+        app.json_encoder = AppEncoder
+        bp.json_encoder = BpEncoder
+
+    @bp.route("/bp")
+    def bp_index():
+        return flask.json.dumps(object())
+
+    @other.route("/other")
+    def other_index():
+        return flask.json.dumps(object())
+
+    @app.route("/")
+    def index():
+        return flask.json.dumps(object())
+
+    app.register_blueprint(bp)
+    app.register_blueprint(other)
+
+    with pytest.deprecated_call():
+        assert client.get("/bp").data == b'"bp"'
+        assert client.get("/other").data == b'"app"'
+        assert client.get("/").data == b'"app"'
+
+
+def test_json_coder_attrs_reset_to_default(app, client):
+    class AppEncoder(flask.json.JSONEncoder):
+        def default(self, o):
+            return "app"
+
+    with pytest.deprecated_call():
+        app.json_encoder = AppEncoder
+        assert app.json_encoder is AppEncoder
+        app.json_encoder = None
+        assert app.json_encoder is flask.json.JSONEncoder
+
+    @app.route("/")
+    def index():
+        return flask.json.dumps(uuid.UUID(int=1))
+
+    assert client.get("/").data == b'"00000000-0000-0000-0000-000000000001"'

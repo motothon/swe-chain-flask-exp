@@ -114,6 +114,8 @@ class Scaffold:
 
     _json_encoder: t.Optional[t.Type[json.JSONEncoder]] = None
     _json_decoder: t.Optional[t.Type[json.JSONDecoder]] = None
+    _default_json_encoder: t.Optional[t.Type[json.JSONEncoder]] = None
+    _default_json_decoder: t.Optional[t.Type[json.JSONDecoder]] = None
 
     def __init_subclass__(cls, **kwargs: t.Any) -> None:
         super().__init_subclass__(**kwargs)
@@ -139,6 +141,10 @@ class Scaffold:
              :attr:`json_provider_class` instead.
         """
         _warn_json_attr("json_encoder")
+
+        if self._json_encoder is None:
+            return self._default_json_encoder
+
         return self._json_encoder
 
     @json_encoder.setter
@@ -156,6 +162,10 @@ class Scaffold:
              :attr:`json_provider_class` instead.
         """
         _warn_json_attr("json_decoder")
+
+        if self._json_decoder is None:
+            return self._default_json_decoder
+
         return self._json_decoder
 
     @json_decoder.setter
