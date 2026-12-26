@@ -18,6 +18,35 @@ if t.TYPE_CHECKING:  # pragma: no cover
     from ..wrappers import Response
 
 
+def _legacy_json_cls(obj: t.Any, name: str) -> t.Any:
+    """Get the deprecated ``json_encoder`` or ``json_decoder`` class set
+    on an app or blueprint. A value assigned through the deprecated
+    property is stored in ``_name``. A subclass may also have replaced
+    the property with a plain class attribute.
+
+    .. deprecated:: 2.2
+        Will be removed in Flask 2.3 along with the attributes.
+    """
+    value = getattr(obj, f"_{name}", None)
+
+    if value is None:
+        # Assigning on an instance whose class shadowed the property.
+        value = getattr(obj, "__dict__", {}).get(name)
+
+    if value is None:
+        # Use __class__, the app may be a weakref proxy.
+        for base in obj.__class__.__mro__:
+            if name in base.__dict__:
+                static = base.__dict__[name]
+
+                if not isinstance(static, property):
+                    value = static
+
+                break
+
+    return value
+
+
 class JSONProvider:
     """A standard set of JSON operations for an application. Subclasses
     of this can be used to customize JSON behavior or use different
@@ -177,11 +206,14 @@ class DefaultJSONProvider(JSONProvider):
         :param obj: The data to serialize.
         :param kwargs: Passed to :func:`json.dumps`.
         """
-        cls = self._app._json_encoder
+        cls = _legacy_json_cls(self._app, "json_encoder")
         bp = self._app.blueprints.get(request.blueprint) if request else None
 
-        if bp is not None and bp._json_encoder is not None:
-            cls = bp._json_encoder
+        if bp is not None:
+            bp_cls = _legacy_json_cls(bp, "json_encoder")
+
+            if bp_cls is not None:
+                cls = bp_cls
 
         if cls is not None:
             warnings.warn(
@@ -230,11 +262,14 @@ class DefaultJSONProvider(JSONProvider):
         :param s: Text or UTF-8 bytes.
         :param kwargs: Passed to :func:`json.loads`.
         """
-        cls = self._app._json_decoder
+        cls = _legacy_json_cls(self._app, "json_decoder")
         bp = self._app.blueprints.get(request.blueprint) if request else None
 
-        if bp is not None and bp._json_decoder is not None:
-            cls = bp._json_decoder
+        if bp is not None:
+            bp_cls = _legacy_json_cls(bp, "json_decoder")
+
+            if bp_cls is not None:
+                cls = bp_cls
 
         if cls is not None:
             warnings.warn(

@@ -1,5 +1,18 @@
 .. currentmodule:: flask
 
+Version 2.2.1
+-------------
+
+Unreleased
+
+-   Setting or accessing ``json_encoder`` or ``json_decoder`` raises a
+    deprecation warning, and they remain usable during the deprecation
+    period. Reading them on an app that has not customized them returns
+    the default ``JSONEncoder`` and ``JSONDecoder``, so extensions that
+    use them keep working. A blueprint's setting takes precedence over
+    the app's only if it is set. A subclass that sets them as class
+    attributes is also honored.
+
 Version 2.2.0
 -------------
 
