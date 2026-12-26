@@ -750,3 +750,21 @@ def test_dispatching_app_lazy_preserves_original_error():
 
     with pytest.raises(AppLoadError, match="real error"):
         app({}, lambda *a: None)
+
+
+def test_locate_app_import_error_shows_traceback(test_apps):
+    info = ScriptInfo()
+
+    with pytest.raises(NoAppException) as excinfo:
+        locate_app(info, "cliapp.importerrorapp", None)
+
+    msg = excinfo.value.format_message()
+    assert "While importing 'cliapp.importerrorapp'" in msg
+    assert "Traceback" in msg
+    assert "importerrorapp.py" in msg
+
+    with pytest.raises(NoAppException) as excinfo:
+        locate_app(info, "notanapp", None)
+
+    msg = excinfo.value.format_message()
+    assert msg == "Could not import 'notanapp'."

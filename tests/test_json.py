@@ -418,3 +418,44 @@ def test_jsonify_decimal(app, client):
 
     rv = client.get("/")
     assert rv.get_json() == {"value": "12.3456789012345678901234567890"}
+
+
+def test_default_json_classes_not_passed(app, monkeypatch):
+    import json as _json
+
+    calls = []
+    real_dumps, real_loads = _json.dumps, _json.loads
+
+    def dumps(obj, **kw):
+        calls.append(("dumps", kw.get("cls")))
+        return real_dumps(obj, **kw)
+
+    def loads(s, **kw):
+        calls.append(("loads", kw.get("cls")))
+        return real_loads(s, **kw)
+
+    monkeypatch.setattr(_json, "dumps", dumps)
+    monkeypatch.setattr(_json, "loads", loads)
+
+    with app.app_context():
+        json.loads(json.dumps({"a": 1}))
+
+    # The default encoder has custom behavior, the default decoder doesn't.
+    assert calls == [("dumps", flask.json.JSONEncoder), ("loads", None)]
+
+    calls.clear()
+    app.json_encoder = _json.JSONEncoder
+
+    class MyDecoder(_json.JSONDecoder):
+        pass
+
+    app.json_decoder = MyDecoder
+
+    with app.app_context():
+        assert json.loads(json.dumps({"a": 1})) == {"a": 1}
+
+    assert calls == [("dumps", None), ("loads", MyDecoder)]
+
+    calls.clear()
+    assert json.loads(json.dumps({"a": 1})) == {"a": 1}
+    assert calls == [("dumps", flask.json.JSONEncoder), ("loads", None)]

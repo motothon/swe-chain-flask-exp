@@ -2027,3 +2027,19 @@ def test_app_freed_on_zero_refcount():
         assert weak() is None
     finally:
         gc.enable()
+
+
+def test_after_this_request_outside_request_context():
+    with pytest.raises(RuntimeError, match="request context is active"):
+
+        @flask.after_this_request
+        def f(response):
+            return response
+
+
+def test_copy_current_request_context_outside_request_context():
+    with pytest.raises(RuntimeError, match="request context is active"):
+
+        @flask.copy_current_request_context
+        def f():
+            pass

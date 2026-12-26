@@ -1,5 +1,6 @@
 import io
 import os
+import sys
 
 import pytest
 
@@ -332,3 +333,15 @@ class TestHelpers:
 
         with pytest.raises(ValueError):
             app.open_resource("static/index.html", mode)
+
+
+def test_get_root_path_module_file_none(monkeypatch):
+    import types
+
+    from flask.helpers import get_root_path
+
+    mod = types.ModuleType("_flask_test_file_none")
+    mod.__file__ = None
+    monkeypatch.setitem(sys.modules, mod.__name__, mod)
+    # Falls through to the loader lookup instead of raising TypeError.
+    assert isinstance(get_root_path(mod.__name__), str)

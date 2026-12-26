@@ -1,5 +1,24 @@
 .. currentmodule:: flask
 
+Version 2.0.3
+-------------
+
+Unreleased
+
+-   The test client's ``as_tuple`` parameter is deprecated and will be
+    removed in Werkzeug 2.1. It is now also deprecated in Flask, to be
+    removed in Flask 2.1, while remaining compatible with both in
+    2.0.x. Use ``response.request.environ`` instead.
+-   Fix type annotation for ``errorhandler`` decorator.
+-   Keep the CLI showing ``ImportError`` tracebacks when importing the
+    application raises one internally.
+-   ``app.json_encoder`` and ``json_decoder`` are only passed to
+    ``dumps`` and ``loads`` if they have custom behavior.
+-   Clearer error message when ``after_this_request`` is used outside a
+    request context.
+-   ``get_root_path`` handles a module whose ``__file__`` is ``None``.
+
+
 Version 2.0.2
 -------------
 

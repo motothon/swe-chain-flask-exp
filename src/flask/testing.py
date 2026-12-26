@@ -174,11 +174,11 @@ class FlaskClient(Client):
     def open(  # type: ignore
         self,
         *args: t.Any,
-        as_tuple: bool = False,
         buffered: bool = False,
         follow_redirects: bool = False,
         **kwargs: t.Any,
     ) -> "Response":
+        as_tuple = kwargs.pop("as_tuple", None)
         # Same logic as super.open, but apply environ_base and preserve_context.
         request = None
 
@@ -213,9 +213,25 @@ class FlaskClient(Client):
             finally:
                 builder.close()
 
-        return super().open(  # type: ignore
+        if as_tuple is not None:
+            import warnings
+
+            warnings.warn(
+                "The 'as_tuple' parameter is deprecated and will be"
+                " removed in Werkzeug 2.1 and Flask 2.1. Use"
+                " 'response.request.environ' instead.",
+                DeprecationWarning,
+                stacklevel=3,
+            )
+            return super().open(  # type: ignore
+                request,
+                as_tuple=as_tuple,
+                buffered=buffered,
+                follow_redirects=follow_redirects,
+            )
+
+        return super().open(
             request,
-            as_tuple=as_tuple,
             buffered=buffered,
             follow_redirects=follow_redirects,
         )
