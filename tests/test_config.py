@@ -38,27 +38,86 @@ def test_config_from_file():
     common_object_test(app)
 
 
-def test_config_from_json_deprecated():
+def test_config_from_json_removed():
     app = flask.Flask(__name__)
-    current_dir = os.path.dirname(os.path.abspath(__file__))
-
-    with pytest.deprecated_call(match="from_file"):
-        assert app.config.from_json(os.path.join(current_dir, "static", "config.json"))
-
-    common_object_test(app)
+    assert not hasattr(app.config, "from_json")
 
 
-def test_config_from_json_missing():
+def test_from_prefixed_env(monkeypatch):
+    monkeypatch.setenv("FLASK_STRING", "value")
+    monkeypatch.setenv("FLASK_BOOL", "true")
+    monkeypatch.setenv("FLASK_INT", "1")
+    monkeypatch.setenv("FLASK_FLOAT", "1.2")
+    monkeypatch.setenv("FLASK_LIST", "[1, 2]")
+    monkeypatch.setenv("FLASK_DICT", '{"k": "v"}')
+    monkeypatch.setenv("FLASK_BROKEN", '{"k": ')
+    monkeypatch.setenv("NOT_FLASK_OTHER", "other")
+
     app = flask.Flask(__name__)
+    app.config["UNRELATED"] = "keep"
+    assert app.config.from_prefixed_env()
 
-    with pytest.deprecated_call():
-        assert not app.config.from_json("missing.json", silent=True)
+    assert app.config["STRING"] == "value"
+    assert app.config["BOOL"] is True
+    assert app.config["INT"] == 1
+    assert app.config["FLOAT"] == 1.2
+    assert app.config["LIST"] == [1, 2]
+    assert app.config["DICT"] == {"k": "v"}
+    # Malformed JSON stays a string instead of failing.
+    assert app.config["BROKEN"] == '{"k": '
+    assert "OTHER" not in app.config
+    assert "NOT_FLASK_OTHER" not in app.config
+    assert app.config["UNRELATED"] == "keep"
 
-    with pytest.deprecated_call():
-        with pytest.raises(IOError) as e:
-            app.config.from_json("missing.json")
 
-    assert "Unable to load configuration file" in e.value.strerror
+def test_from_prefixed_env_custom_prefix(monkeypatch):
+    monkeypatch.setenv("FLASK_A", "a")
+    monkeypatch.setenv("NOT_FLASK_A", "b")
+
+    app = flask.Flask(__name__)
+    app.config.from_prefixed_env("NOT_FLASK")
+
+    assert app.config["A"] == "b"
+
+
+def test_from_prefixed_env_custom_loads(monkeypatch):
+    monkeypatch.setenv("FLASK_A", "1")
+
+    app = flask.Flask(__name__)
+    app.config.from_prefixed_env(loads=lambda v: f"<{v}>")
+
+    assert app.config["A"] == "<1>"
+
+
+def test_from_prefixed_env_nested(monkeypatch):
+    monkeypatch.setenv("FLASK_EXIST__ok", "other")
+    monkeypatch.setenv("FLASK_EXIST__inner__ik", "2")
+    monkeypatch.setenv("FLASK_EXIST__new__more", '{"k": false}')
+    monkeypatch.setenv("FLASK_NEW__K", "v")
+
+    app = flask.Flask(__name__)
+    app.config["EXIST"] = {"ok": "value", "flag": True, "inner": {"ik": 1}}
+    app.config.from_prefixed_env()
+
+    if os.name != "nt":
+        assert app.config["EXIST"] == {
+            "ok": "other",
+            "flag": True,
+            "inner": {"ik": 2},
+            "new": {"more": {"k": False}},
+        }
+    else:
+        # Windows env var keys are always uppercase.
+        assert app.config["EXIST"] == {
+            "ok": "value",
+            "OK": "other",
+            "flag": True,
+            "inner": {"ik": 1},
+            "INNER": {"IK": 2},
+            "NEW": {"MORE": {"k": False}},
+        }
+
+    assert app.config["NEW"] == {"K": "v"}
 
 
 def test_config_from_mapping():

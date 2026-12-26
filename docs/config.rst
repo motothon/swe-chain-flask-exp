@@ -504,6 +504,30 @@ In addition to pointing to configuration files using environment variables, you
 may find it useful (or necessary) to control your configuration values directly
 from the environment.
 
+Flask can load environment variables that start with a specific prefix
+using :meth:`~flask.Config.from_prefixed_env`. The prefix (``FLASK_`` by
+default) is dropped from the key, and values are parsed as JSON when
+possible, otherwise they stay strings. Keys in nested dicts can be set
+by separating them with double underscores (``__``).
+
+.. code-block:: text
+
+    $ export FLASK_SECRET_KEY="5f352379324c22463451387a0aec5d2f"
+    $ export FLASK_MAIL_ENABLED=false
+    $ export FLASK_MYAPI__credentials__username=user123
+
+.. code-block:: python
+
+    app.config.from_prefixed_env()
+    app.config["SECRET_KEY"]  # "5f352379324c22463451387a0aec5d2f"
+    app.config["MAIL_ENABLED"]  # False
+    app.config["MYAPI"]["credentials"]["username"]  # "user123"
+
+On Windows, environment variable keys are always uppercase, so the
+nested keys above would be ``CREDENTIALS`` and ``USERNAME``.
+
+The rest of this section shows reading environment variables manually.
+
 Environment variables can be set in the shell before starting the server:
 
 .. tabs::

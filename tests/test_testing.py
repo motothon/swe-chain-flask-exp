@@ -7,6 +7,7 @@ from flask import appcontext_popped
 from flask.cli import ScriptInfo
 from flask.json import jsonify
 from flask.testing import EnvironBuilder
+from flask.testing import FlaskClient
 from flask.testing import FlaskCliRunner
 
 try:
@@ -424,22 +425,13 @@ def test_client_pop_all_preserved(app, req_ctx, client):
     assert flask._request_ctx_stack.top is req_ctx
 
 
-def test_client_as_tuple_deprecated(app, client):
+def test_client_as_tuple_removed(app, client):
     @app.route("/")
     def index():
         return "ok"
 
-    with pytest.deprecated_call(match="as_tuple"):
-        environ, rv = client.get("/", as_tuple=True)
-
-    assert rv.data == b"ok"
-    assert environ["PATH_INFO"] == "/"
-
-    # Passing a false value still warns, but returns only the response.
-    with pytest.deprecated_call(match="as_tuple"):
-        rv = client.get("/", as_tuple=False)
-
-    assert rv.data == b"ok"
+    with pytest.raises(TypeError):
+        client.get("/", as_tuple=True)
 
 
 def test_client_without_as_tuple_does_not_warn(app, client, recwarn):
@@ -453,14 +445,51 @@ def test_client_without_as_tuple_does_not_warn(app, client, recwarn):
     assert not [w for w in recwarn if issubclass(w.category, DeprecationWarning)]
 
 
-def test_client_as_tuple_deprecation_points_at_caller(app, client):
+def test_custom_client_open_with_follow_redirects(app):
+    class CustomClient(FlaskClient):
+        def open(self, *args, **kwargs):
+            # Apply default request arguments in one place.
+            kwargs.setdefault("headers", {"X-Custom": "yes"})
+            return super().open(*args, **kwargs)
+
+    app.test_client_class = CustomClient
+
     @app.route("/")
     def index():
-        return "ok"
+        return flask.redirect("/target")
 
-    with pytest.warns(DeprecationWarning) as record:
-        client.get("/", as_tuple=True)
+    @app.route("/target")
+    def target():
+        return flask.jsonify(
+            header=flask.request.headers.get("X-Custom"),
+            remote_addr=flask.request.remote_addr,
+        )
 
-    # Only Flask's warning is shown, attributed to the calling test file.
-    assert len(record) == 1
-    assert record[0].filename == __file__
+    client = app.test_client()
+    rv = client.get("/", follow_redirects=True)
+    assert rv.status_code == 200
+    # The redirected request still has the client's default environ.
+    assert rv.json["remote_addr"] == "127.0.0.1"
+    assert rv.request.path == "/target"
+
+    with client:
+        rv = client.get("/", follow_redirects=True)
+        assert flask.request.path == "/target"
+
+    assert rv.status_code == 200
+
+
+def test_client_open_builder_with_extra_kwargs(app, client):
+    @app.route("/")
+    def index():
+        return flask.request.remote_addr
+
+    builder = EnvironBuilder(app, "/")
+
+    try:
+        # Extra keyword arguments don't break passing a builder.
+        rv = client.open(builder, headers={"X-Ignored": "1"})
+    finally:
+        builder.close()
+
+    assert rv.data == b"127.0.0.1"

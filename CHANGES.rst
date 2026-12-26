@@ -1,5 +1,64 @@
 .. currentmodule:: flask
 
+Version 2.1.0
+-------------
+
+Unreleased
+
+-   Drop support for Python 3.6. Dataclass support in the JSON encoder
+    no longer has a compatibility fallback. Async views no longer check
+    for Werkzeug's ``ContextVar`` fallback; using gevent or eventlet
+    with async requires greenlet>=1.0, and PyPy requires PyPy>=7.3.7.
+-   Require Click >= 8.0. The deprecation warning for Click 7 is
+    removed.
+-   Remove previously deprecated code.
+
+    -   The CLI does not pass ``script_info`` to app factory functions.
+        ``find_best_app``, ``find_app_by_string``, and ``locate_app``
+        no longer take a ``script_info`` argument.
+    -   ``config.from_json`` is replaced by
+        ``config.from_file(name, load=json.load)``.
+    -   ``json`` functions no longer take an ``encoding`` parameter,
+        and ``json.dump`` no longer writes to binary files.
+    -   ``safe_join`` is removed, use ``werkzeug.utils.safe_join``
+        instead.
+    -   ``total_seconds`` is removed, use ``timedelta.total_seconds``
+        instead.
+    -   The same blueprint cannot be registered with the same name. Use
+        ``name=`` when registering to specify a unique name.
+    -   The test client's ``as_tuple`` parameter is removed. Use
+        ``response.request.environ`` instead.
+
+-   Some parameters in ``send_file`` and ``send_from_directory`` were
+    renamed in 2.0. The deprecation period for the old names is
+    extended to 2.2.
+-   ``RequestContext.g`` is deprecated. Use ``g`` directly or
+    ``AppContext.g`` instead. It will be removed in Flask 2.2.
+-   ``copy_current_request_context`` can decorate async functions.
+-   The CLI uses ``importlib.metadata`` instead of ``pkg_resources`` to
+    load command entry points, so setuptools is not required.
+-   Overriding ``FlaskClient.open`` will not cause an error on redirect.
+-   Add an ``--exclude-patterns`` option to the ``flask run`` CLI
+    command to specify patterns that will be ignored by the reloader.
+-   When using lazy loading (the default with the debugger), the Click
+    context from the ``flask run`` command remains available in the
+    loader thread.
+-   Deleting the session cookie uses the ``httponly`` flag.
+-   Relax typing for ``errorhandler`` to allow the user to use more
+    precise types and decorate the same function multiple times.
+-   Fix typing for ``__exit__`` methods for better compatibility with
+    ``ExitStack``.
+-   Add ``Config.from_prefixed_env()`` to load config values from
+    environment variables that start with ``FLASK_`` or another prefix.
+    This parses values as JSON by default, and allows setting keys in
+    nested dicts.
+-   ``Response.autocorrect_location_header`` is ``False``, so redirect
+    ``Location`` headers are relative by default, including redirects
+    passed to ``abort``.
+-   ``FormDataRoutingRedirect`` is not raised for 307 and 308 routing
+    redirects, which preserve the request method and body.
+
+
 Version 2.0.3
 -------------
 

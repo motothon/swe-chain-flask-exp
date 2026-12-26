@@ -347,3 +347,69 @@ def test_after_this_request_in_request(app, client):
         return "ok"
 
     assert client.get("/").headers["X-Foo"] == "a"
+
+
+def test_copy_current_request_context_sync_and_async(app):
+    pytest.importorskip("asgiref")
+    results = {}
+
+    @app.route("/")
+    def index():
+        flask.session["fizz"] = "buzz"
+
+        @flask.copy_current_request_context
+        def sync_work():
+            return flask.request.args["foo"], flask.session["fizz"]
+
+        @flask.copy_current_request_context
+        async def async_work():
+            return flask.request.args["foo"], flask.session["fizz"]
+
+        results["names"] = sync_work.__name__, async_work.__name__
+        results["sync"] = sync_work()
+        results["async"] = async_work()
+        return "ok"
+
+    rv = app.test_client().get("/?foo=bar")
+    assert rv.data == b"ok"
+    assert results["names"] == ("sync_work", "async_work")
+    assert results["sync"] == ("bar", "buzz")
+    # The async helper is run to completion, not returned as a coroutine.
+    assert results["async"] == ("bar", "buzz")
+
+
+def test_copy_current_request_context_runs_outside_original(app):
+    pytest.importorskip("asgiref")
+    funcs = []
+
+    @app.route("/later-path")
+    def index():
+        @flask.copy_current_request_context
+        async def later():
+            return flask.request.path
+
+        funcs.append(later)
+        return "ok"
+
+    app.test_client().get("/later-path")
+    assert not flask.has_request_context()
+    assert funcs[0]() == "/later-path"
+    assert not flask.has_request_context()
+
+
+def test_request_context_g_deprecated(app):
+    with app.test_request_context() as ctx:
+        flask.g.value = 1
+
+        with pytest.deprecated_call(match="'g' on the request context"):
+            assert ctx.g.value == 1
+
+        new_g = app.app_ctx_globals_class()
+        new_g.value = 2
+
+        with pytest.deprecated_call(match="'g' on the request context"):
+            ctx.g = new_g
+
+        # The behavior is preserved during the deprecation period.
+        assert flask.g.value == 2
+        assert flask._app_ctx_stack.top.g is new_g

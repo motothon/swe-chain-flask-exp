@@ -1,5 +1,4 @@
 import typing as t
-import warnings
 from contextlib import contextmanager
 from copy import copy
 from types import TracebackType
@@ -172,6 +171,24 @@ class FlaskClient(Client):
             headers = resp.get_wsgi_headers(c.request.environ)
             self.cookie_jar.extract_wsgi(c.request.environ, headers)
 
+    def _copy_environ(self, other: dict) -> dict:
+        return {
+            **self.environ_base,
+            **other,
+            "flask._preserve_context": self.preserve_context,
+        }
+
+    def _request_from_builder_args(
+        self, args: t.Tuple[t.Any, ...], kwargs: t.Dict[str, t.Any]
+    ) -> BaseRequest:
+        kwargs["environ_base"] = self._copy_environ(kwargs.get("environ_base", {}))
+        builder = EnvironBuilder(self.application, *args, **kwargs)
+
+        try:
+            return builder.get_request()
+        finally:
+            builder.close()
+
     def open(  # type: ignore
         self,
         *args: t.Any,
@@ -182,66 +199,41 @@ class FlaskClient(Client):
         """Generate an environ dict from the given arguments, make a
         request to the application, and return the response.
 
-        .. versionchanged:: 2.0.3
-            ``as_tuple`` is deprecated and will be removed in Flask 2.1.
-            Use ``response.request.environ`` instead.
+        If the first argument is an :class:`~werkzeug.test.EnvironBuilder`,
+        an environ ``dict``, or a request object, it is used as the
+        request and any other keyword arguments are ignored. This is
+        what happens for the internal requests made when following
+        redirects, so a subclass that overrides ``open`` to set default
+        arguments keeps working with ``follow_redirects=True``.
+
+        .. versionchanged:: 2.1
+            The ``as_tuple`` parameter was removed. Use
+            ``response.request.environ`` instead.
+
+        .. versionchanged:: 2.1
+            A builder, environ, or request passed as the first argument
+            is used even if other keyword arguments are given.
         """
-        as_tuple = kwargs.pop("as_tuple", None)
-
-        # Same logic as super.open, but apply environ_base and preserve_context.
-        request = None
-
-        def copy_environ(other):
-            return {
-                **self.environ_base,
-                **other,
-                "flask._preserve_context": self.preserve_context,
-            }
-
-        if not kwargs and len(args) == 1:
+        if args and isinstance(
+            args[0], (werkzeug.test.EnvironBuilder, dict, BaseRequest)
+        ):
             arg = args[0]
 
             if isinstance(arg, werkzeug.test.EnvironBuilder):
                 builder = copy(arg)
-                builder.environ_base = copy_environ(builder.environ_base or {})
+                builder.environ_base = self._copy_environ(builder.environ_base or {})
                 request = builder.get_request()
             elif isinstance(arg, dict):
                 request = EnvironBuilder.from_environ(
-                    arg, app=self.application, environ_base=copy_environ({})
+                    arg, app=self.application, environ_base=self._copy_environ({})
                 ).get_request()
-            elif isinstance(arg, BaseRequest):
+            else:
+                # isinstance(arg, BaseRequest)
                 request = copy(arg)
-                request.environ = copy_environ(request.environ)
-
-        if request is None:
-            kwargs["environ_base"] = copy_environ(kwargs.get("environ_base", {}))
-            builder = EnvironBuilder(self.application, *args, **kwargs)
-
-            try:
-                request = builder.get_request()
-            finally:
-                builder.close()
-
-        if as_tuple is not None:
-            warnings.warn(
-                "'as_tuple' is deprecated and will be removed in"
-                " Werkzeug 2.1 and Flask 2.1. Use"
-                " 'response.request.environ' instead.",
-                DeprecationWarning,
-                stacklevel=3,
-            )
-
-            if as_tuple:
-                with warnings.catch_warnings():
-                    # Werkzeug emits its own warning, which would point
-                    # at Flask instead of the caller. Flask already warned.
-                    warnings.simplefilter("ignore", DeprecationWarning)
-                    return super().open(  # type: ignore
-                        request,
-                        as_tuple=True,
-                        buffered=buffered,
-                        follow_redirects=follow_redirects,
-                    )
+                request.environ = self._copy_environ(request.environ)
+        else:
+            # request is None
+            request = self._request_from_builder_args(args, kwargs)
 
         return super().open(  # type: ignore
             request,
@@ -256,7 +248,10 @@ class FlaskClient(Client):
         return self
 
     def __exit__(
-        self, exc_type: type, exc_value: BaseException, tb: TracebackType
+        self,
+        exc_type: t.Optional[type],
+        exc_value: t.Optional[BaseException],
+        tb: t.Optional[TracebackType],
     ) -> None:
         self.preserve_context = False
 

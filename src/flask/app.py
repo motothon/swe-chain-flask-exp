@@ -16,7 +16,6 @@ from werkzeug.exceptions import BadRequest
 from werkzeug.exceptions import BadRequestKeyError
 from werkzeug.exceptions import HTTPException
 from werkzeug.exceptions import InternalServerError
-from werkzeug.local import ContextVar
 from werkzeug.routing import BuildError
 from werkzeug.routing import Map
 from werkzeug.routing import MapAdapter
@@ -1272,7 +1271,7 @@ class Flask(Scaffold):
 
     def _find_error_handler(
         self, e: Exception
-    ) -> t.Optional["ErrorHandlerCallable[Exception]"]:
+    ) -> t.Optional["ErrorHandlerCallable"]:
         """Return a registered error handler for an exception in this order:
         blueprint handler for a specific code, app handler for a specific code,
         blueprint handler for an exception class, app handler for an exception
@@ -1473,6 +1472,9 @@ class Flask(Scaffold):
         if (
             not self.debug
             or not isinstance(request.routing_exception, RequestRedirect)
+            # 307 and 308 preserve the method and body, so the browser
+            # resends the form data and there is nothing to warn about.
+            or request.routing_exception.code in (307, 308)
             or request.method in ("GET", "HEAD", "OPTIONS")
         ):
             raise request.routing_exception  # type: ignore
@@ -1623,14 +1625,7 @@ class Flask(Scaffold):
         except ImportError:
             raise RuntimeError(
                 "Install Flask with the 'async' extra in order to use async views."
-            )
-
-        # Check that Werkzeug isn't using its fallback ContextVar class.
-        if ContextVar.__module__ == "werkzeug.local":
-            raise RuntimeError(
-                "Async cannot be used with this combination of Python "
-                "and Greenlet versions."
-            )
+            ) from None
 
         return asgiref_async_to_sync(func)
 
@@ -1718,6 +1713,15 @@ class Flask(Scaffold):
                 status = headers = None
             elif isinstance(rv, dict):
                 rv = jsonify(rv)
+            elif isinstance(rv, HTTPException):
+                # Use the exception's response object directly instead of
+                # calling it as a WSGI app, so the response class's
+                # header handling applies. For example, a redirect
+                # passed to ``abort`` keeps its relative Location.
+                rv = self.response_class.force_type(
+                    rv.get_response(request.environ),  # type: ignore
+                    request.environ,
+                )
             elif isinstance(rv, BaseResponse) or callable(rv):
                 # evaluate a WSGI callable, or coerce a different response
                 # class to the correct type

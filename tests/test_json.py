@@ -495,3 +495,28 @@ def test_custom_decoder_still_used(app, client):
     # The blueprint explicitly uses the default decoder.
     rv = client.post("/bp", json={"a": 1})
     assert rv.get_json() == {"a": 1}
+
+
+@pytest.mark.parametrize("func", ["dumps", "loads"])
+def test_json_encoding_argument_removed(app, func):
+    arg = {"a": 1} if func == "dumps" else '{"a": 1}'
+
+    with app.app_context(), pytest.raises(TypeError):
+        getattr(flask.json, func)(arg, encoding="utf-8")
+
+
+def test_json_dump_binary_file_removed(app):
+    with app.app_context(), pytest.raises(TypeError):
+        flask.json.dump({"a": 1}, io.BytesIO())
+
+
+def test_dataclass_always_supported(app):
+    import dataclasses
+
+    @dataclasses.dataclass
+    class Point:
+        x: int
+        y: int
+
+    with app.app_context():
+        assert flask.json.loads(flask.json.dumps(Point(1, 2))) == {"x": 1, "y": 2}

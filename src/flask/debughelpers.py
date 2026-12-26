@@ -44,6 +44,10 @@ class FormDataRoutingRedirect(AssertionError):
     """This exception is raised by Flask in debug mode if it detects a
     redirect caused by the routing system when the request method is not
     GET, HEAD or OPTIONS.  Reasoning: form data will be dropped.
+
+    .. versionchanged:: 2.1
+        Not raised for 307 and 308 redirects, which preserve the request
+        method and body.
     """
 
     def __init__(self, request):

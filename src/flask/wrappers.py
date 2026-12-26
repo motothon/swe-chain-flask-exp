@@ -144,9 +144,19 @@ class Response(ResponseBase):
     .. versionchanged:: 1.0
 
         Added :attr:`max_cookie_size`.
+
+    .. versionchanged:: 2.1
+        :attr:`autocorrect_location_header` is ``False``, so a relative
+        ``Location`` header in a redirect is sent as-is instead of being
+        made absolute with the current scheme and host.
     """
 
     default_mimetype = "text/html"
+
+    #: Send relative redirect ``Location`` headers as-is. Absolute URLs
+    #: are not changed either way. Set this to ``True`` on a subclass to
+    #: restore the old behavior of making them absolute.
+    autocorrect_location_header = False
 
     json_module = json
 

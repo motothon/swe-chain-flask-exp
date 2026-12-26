@@ -385,3 +385,38 @@ def test_get_root_path_module_file_set(monkeypatch, tmp_path):
     mod.__file__ = str(tmp_path / "mod.py")
     monkeypatch.setitem(sys.modules, "flask_test_file_set", mod)
     assert get_root_path("flask_test_file_set") == str(tmp_path)
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "match"),
+    [
+        ({"attachment_filename": "a.txt"}, "'download_name'"),
+        ({"cache_timeout": 10}, "'max_age'"),
+        ({"add_etags": False}, "'etag'"),
+    ],
+)
+def test_send_file_old_names_deprecated_until_2_2(app, req_ctx, kwargs, match):
+    with pytest.deprecated_call(match=match) as record:
+        rv = flask.send_file("static/index.html", **kwargs)
+
+    rv.close()
+    assert "Flask 2.2" in str(record[0].message)
+
+
+def test_send_from_directory_filename_deprecated_until_2_2(app, req_ctx):
+    app.root_path = os.path.join(
+        os.path.dirname(__file__), "test_apps", "subdomaintestmodule"
+    )
+
+    with pytest.deprecated_call(match="Flask 2.2"):
+        rv = flask.send_from_directory("static", filename="hello.txt")
+
+    rv.close()
+
+
+def test_removed_deprecated_helpers():
+    import flask.helpers
+
+    assert not hasattr(flask, "safe_join")
+    assert not hasattr(flask.helpers, "safe_join")
+    assert not hasattr(flask.helpers, "total_seconds")

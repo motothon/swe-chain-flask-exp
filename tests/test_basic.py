@@ -15,6 +15,7 @@ from werkzeug.exceptions import Forbidden
 from werkzeug.exceptions import NotFound
 from werkzeug.http import parse_date
 from werkzeug.routing import BuildError
+from werkzeug.routing import RequestRedirect
 
 import flask
 
@@ -1723,28 +1724,37 @@ def test_before_first_request_functions_concurrent(app, client):
     assert app.got_first_request
 
 
-def test_routing_redirect_debugging(app, client):
-    app.debug = True
+def test_routing_redirect_debugging(monkeypatch, app, client):
+    app.config["DEBUG"] = True
 
-    @app.route("/foo/", methods=["GET", "POST"])
-    def foo():
-        return "success"
+    @app.route("/user/", methods=["GET", "POST"])
+    def user():
+        return flask.request.form["status"]
 
-    with client:
-        with pytest.raises(AssertionError) as e:
-            client.post("/foo", data={})
-        assert "http://localhost/foo/" in str(e.value)
-        assert "Make sure to directly send your POST-request to this URL" in str(
-            e.value
-        )
+    # default redirect code (308) preserves form data
+    rv = client.post("/user", data={"status": "success"}, follow_redirects=True)
+    assert rv.data == b"success"
 
-        rv = client.get("/foo", data={}, follow_redirects=True)
-        assert rv.data == b"success"
+    # 307 also preserves form data
+    monkeypatch.setattr(RequestRedirect, "code", 307)
+    rv = client.post("/user", data={"status": "success"}, follow_redirects=True)
+    assert rv.data == b"success"
 
-    app.debug = False
-    with client:
-        rv = client.post("/foo", data={}, follow_redirects=True)
-        assert rv.data == b"success"
+    # 301 and 302 raise error
+    monkeypatch.setattr(RequestRedirect, "code", 301)
+
+    with client, pytest.raises(AssertionError) as exc_info:
+        client.post("/user", data={"status": "error"}, follow_redirects=True)
+
+    assert "http://localhost/user/" in str(exc_info.value)
+    assert "Make sure to directly send your POST-request to this URL" in str(
+        exc_info.value
+    )
+
+    # outside debug mode, the redirect happens
+    app.config["DEBUG"] = False
+    rv = client.post("/user", data={"status": "x"})
+    assert rv.status_code == 301
 
 
 def test_route_decorator_custom_endpoint(app, client):
@@ -2027,3 +2037,95 @@ def test_app_freed_on_zero_refcount():
         assert weak() is None
     finally:
         gc.enable()
+
+
+def test_session_clear_deletes_cookie_with_httponly(app, client):
+    @app.route("/set")
+    def set_session():
+        flask.session["value"] = 42
+        return ""
+
+    @app.route("/clear")
+    def clear():
+        flask.session.clear()
+        return ""
+
+    rv = client.get("/set")
+    assert "httponly" in rv.headers["set-cookie"].lower()
+
+    rv = client.get("/clear")
+    cookie = rv.headers["set-cookie"].lower()
+    assert "session=;" in cookie
+    assert "httponly" in cookie
+    assert "expires=thu, 01 jan 1970 00:00:00 gmt" in cookie
+
+
+def test_session_clear_deletes_cookie_without_httponly(app, client):
+    app.config["SESSION_COOKIE_HTTPONLY"] = False
+
+    @app.route("/set")
+    def set_session():
+        flask.session["value"] = 42
+        return ""
+
+    @app.route("/clear")
+    def clear():
+        flask.session.clear()
+        return ""
+
+    client.get("/set")
+    cookie = client.get("/clear").headers["set-cookie"].lower()
+    assert "session=;" in cookie
+    assert "httponly" not in cookie
+
+
+def test_session_unmodified_empty_sets_no_cookie(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    assert "set-cookie" not in client.get("/").headers
+
+
+def test_redirect_location_is_relative(app, client):
+    @app.route("/relative")
+    def relative():
+        return flask.redirect("/target")
+
+    @app.route("/url-for")
+    def url_for_redirect():
+        return flask.redirect(flask.url_for("target"))
+
+    @app.route("/absolute")
+    def absolute():
+        return flask.redirect("https://example.com/other")
+
+    @app.route("/abort")
+    def abort_redirect():
+        flask.abort(flask.redirect("/target"))
+
+    @app.route("/target")
+    def target():
+        return "target"
+
+    for path in ("/relative", "/url-for", "/abort"):
+        rv = client.get(path)
+        assert rv.status_code == 302
+        assert rv.headers["Location"] == "/target"
+        assert client.get(path, follow_redirects=True).data == b"target"
+
+    rv = client.get("/absolute")
+    assert rv.headers["Location"] == "https://example.com/other"
+
+
+def test_response_class_autocorrect_can_be_restored(app, client):
+    class AbsoluteResponse(flask.Response):
+        autocorrect_location_header = True
+
+    app.response_class = AbsoluteResponse
+
+    @app.route("/")
+    def index():
+        return flask.redirect("/target")
+
+    assert client.get("/").headers["Location"] == "http://localhost/target"
