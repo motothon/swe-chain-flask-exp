@@ -2369,3 +2369,17 @@ def test_session_cookie_name_from_config(app, client):
         return ""
 
     assert "custom=" in client.get("/").headers["Set-Cookie"]
+
+
+def test_deprecated_markup_export():
+    import markupsafe
+
+    with pytest.deprecated_call(match="flask.Markup"):
+        from flask import Markup
+
+    assert Markup is markupsafe.Markup
+
+    with pytest.deprecated_call(match="flask.Markup"):
+        assert flask.Markup is markupsafe.Markup
+
+    assert str(Markup("<b>%s</b>") % "<x>") == "<b>&lt;x&gt;</b>"
