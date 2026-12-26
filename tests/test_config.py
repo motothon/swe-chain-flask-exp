@@ -25,6 +25,33 @@ def test_config_from_pyfile():
     common_object_test(app)
 
 
+def test_config_from_pyfile_pathlike():
+    import pathlib
+
+    app = flask.Flask(__name__)
+    app.config.from_pyfile(pathlib.Path(__file__).with_suffix(".py"))
+    common_object_test(app)
+
+
+def test_config_root_path_pathlike(tmp_path):
+    import pathlib
+
+    (tmp_path / "settings.py").write_text("TEST_KEY = 'foo'\nSECRET_KEY = 'config'\n")
+    config = flask.Config(pathlib.Path(tmp_path))
+    assert config.from_pyfile("settings.py")
+    assert config["TEST_KEY"] == "foo"
+    assert config.from_file(pathlib.Path("settings.py"), load=lambda f: {}) is True
+
+
+def test_config_from_file_pathlike():
+    import pathlib
+
+    app = flask.Flask(__name__)
+    current_dir = pathlib.Path(__file__).parent
+    app.config.from_file(current_dir / "static" / "config.json", json.load)
+    common_object_test(app)
+
+
 def test_config_from_object():
     app = flask.Flask(__name__)
     app.config.from_object(__name__)

@@ -234,17 +234,35 @@ def locate_app(module_name, app_name, raise_if_not_found=True):
         return find_app_by_string(module, app_name)
 
 
+def _get_package_version(name: str) -> str:
+    """Get the installed version of a distribution from its metadata.
+    Falls back to the module's ``__version__`` attribute, then
+    ``"unknown"``, if the metadata is not available.
+    """
+    import importlib.metadata
+
+    try:
+        return importlib.metadata.version(name)
+    except importlib.metadata.PackageNotFoundError:
+        pass
+
+    try:
+        return str(importlib.import_module(name).__dict__["__version__"])
+    except Exception:
+        return "unknown"
+
+
 def get_version(ctx, param, value):
     if not value or ctx.resilient_parsing:
         return
 
-    import werkzeug
-    from . import __version__
+    flask_version = _get_package_version("flask")
+    werkzeug_version = _get_package_version("werkzeug")
 
     click.echo(
         f"Python {platform.python_version()}\n"
-        f"Flask {__version__}\n"
-        f"Werkzeug {werkzeug.__version__}",
+        f"Flask {flask_version}\n"
+        f"Werkzeug {werkzeug_version}",
         color=ctx.color,
     )
     ctx.exit()

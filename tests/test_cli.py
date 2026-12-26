@@ -241,9 +241,11 @@ def test_locate_app_suppress_raise(test_apps):
 
 
 def test_get_version(test_apps, capsys):
-    from flask import __version__ as flask_version
-    from werkzeug import __version__ as werkzeug_version
+    import importlib.metadata
     from platform import python_version
+
+    flask_version = importlib.metadata.version("flask")
+    werkzeug_version = importlib.metadata.version("werkzeug")
 
     class MockCtx:
         resilient_parsing = False
@@ -258,6 +260,21 @@ def test_get_version(test_apps, capsys):
     assert f"Python {python_version()}" in out
     assert f"Flask {flask_version}" in out
     assert f"Werkzeug {werkzeug_version}" in out
+
+
+def test_get_package_version_without_metadata(monkeypatch):
+    import importlib.metadata
+
+    from flask.cli import _get_package_version
+
+    def raise_not_found(name):
+        raise importlib.metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(importlib.metadata, "version", raise_not_found)
+    from flask import __version__
+
+    assert _get_package_version("flask") == __version__
+    assert _get_package_version("not_a_real_package_xyz") == "unknown"
 
 
 def test_scriptinfo(test_apps, monkeypatch):

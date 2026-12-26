@@ -417,6 +417,33 @@ def test_get_root_path_module_file_none(monkeypatch):
     assert isinstance(get_root_path(mod.__name__), str)
 
 
+def test_get_root_path_no_spec_uses_cwd(monkeypatch):
+    import importlib.util
+
+    from flask.helpers import get_root_path
+
+    def find_spec(name, *args, **kwargs):
+        raise ValueError(f"{name}.__spec__ is None")
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    assert get_root_path("_flask_test_not_imported") == os.getcwd()
+
+
+def test_get_root_path_does_not_use_pkgutil(monkeypatch):
+    import pkgutil
+
+    from flask.helpers import get_root_path
+
+    def fail(*args, **kwargs):
+        raise AssertionError("pkgutil.get_loader must not be used")
+
+    monkeypatch.setattr(pkgutil, "get_loader", fail, raising=False)
+    monkeypatch.delitem(sys.modules, "flask", raising=False)
+    expect = os.path.dirname(os.path.abspath(flask.__file__))
+    assert get_root_path("flask") == expect
+    monkeypatch.setitem(sys.modules, "flask", flask)
+
+
 class TestRedirectAbort:
     def test_redirect_no_app(self):
         rv = flask.redirect("https://localhost", 307)

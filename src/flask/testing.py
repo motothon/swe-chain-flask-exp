@@ -1,3 +1,4 @@
+import importlib.metadata
 import typing as t
 from contextlib import contextmanager
 from contextlib import ExitStack
@@ -19,6 +20,25 @@ from .sessions import SessionMixin
 if t.TYPE_CHECKING:
     from .app import Flask
     from .wrappers import Response
+
+
+_werkzeug_version = ""
+
+
+def _get_werkzeug_version() -> str:
+    """Get the installed Werkzeug version from package metadata, cached
+    after the first call. Falls back to ``werkzeug.__version__`` if the
+    metadata is not available.
+    """
+    global _werkzeug_version
+
+    if not _werkzeug_version:
+        try:
+            _werkzeug_version = importlib.metadata.version("werkzeug")
+        except importlib.metadata.PackageNotFoundError:
+            _werkzeug_version = str(getattr(werkzeug, "__version__", "unknown"))
+
+    return _werkzeug_version
 
 
 class EnvironBuilder(werkzeug.test.EnvironBuilder):
@@ -148,7 +168,7 @@ class FlaskClient(Client):
         self._context_stack = ExitStack()
         self.environ_base = {
             "REMOTE_ADDR": "127.0.0.1",
-            "HTTP_USER_AGENT": f"werkzeug/{werkzeug.__version__}",
+            "HTTP_USER_AGENT": f"werkzeug/{_get_werkzeug_version()}",
         }
 
     @contextmanager

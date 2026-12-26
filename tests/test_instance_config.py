@@ -165,3 +165,49 @@ def test_prefix_sibling_is_not_installed(tmpdir, monkeypatch, purge_module):
     from sibling_app import app
 
     assert app.instance_path == str(project.join("instance"))
+
+
+def test_find_package_unresolvable_uses_cwd(monkeypatch):
+    import importlib.util
+
+    from flask.scaffold import find_package
+
+    def find_spec(name, *args, **kwargs):
+        raise ValueError(f"{name}.__spec__ is None")
+
+    monkeypatch.setattr(importlib.util, "find_spec", find_spec)
+    prefix, path = find_package("__main__")
+    assert prefix is None
+    assert path == os.getcwd()
+
+
+def test_direct_script_paths(tmp_path):
+    """An app created with ``Flask(__name__)`` in a script run directly
+    (``__name__ == "__main__"``) uses the script's directory as the root
+    path and the working directory for the instance path.
+    """
+    import subprocess
+
+    script_dir = tmp_path / "project"
+    script_dir.mkdir()
+    script = script_dir / "app.py"
+    script.write_text(
+        "import flask\n"
+        "app = flask.Flask(__name__)\n"
+        "print(app.root_path)\n"
+        "print(app.instance_path)\n"
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [os.path.dirname(os.path.dirname(flask.__file__)), env.get("PYTHONPATH", "")]
+    )
+    out = subprocess.run(
+        [sys.executable, "-W", "error", str(script)],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    assert out[0] == str(script_dir)
+    assert out[1] == os.path.join(str(tmp_path), "instance")

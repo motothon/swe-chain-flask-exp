@@ -1,6 +1,5 @@
 import click
 import pytest
-import werkzeug
 
 import flask
 from flask import appcontext_popped
@@ -9,6 +8,7 @@ from flask.globals import _cv_request
 from flask.json import jsonify
 from flask.testing import EnvironBuilder
 from flask.testing import FlaskCliRunner
+from flask.testing import _get_werkzeug_version
 from flask.testing import FlaskClient
 
 try:
@@ -52,7 +52,13 @@ def test_environ_base_default(app, client, app_ctx):
 
     rv = client.get("/")
     assert rv.data == b"127.0.0.1"
-    assert flask.g.user_agent == f"werkzeug/{werkzeug.__version__}"
+    assert flask.g.user_agent == f"werkzeug/{_get_werkzeug_version()}"
+
+
+def test_werkzeug_version_from_metadata():
+    import importlib.metadata
+
+    assert _get_werkzeug_version() == importlib.metadata.version("werkzeug")
 
 
 def test_environ_base_modified(app, client, app_ctx):
