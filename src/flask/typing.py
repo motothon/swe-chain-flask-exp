@@ -38,7 +38,11 @@ ResponseReturnValue = t.Union[
 AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints are named
 GenericException = t.TypeVar("GenericException", bound=Exception, contravariant=True)
 
-AfterRequestCallable = t.Callable[["Response"], "Response"]
+# A response class. Using a TypeVar allows after request functions to be
+# annotated with a Response subclass (for example ``app.response_class``).
+ResponseClass = t.TypeVar("ResponseClass", bound="Response")
+
+AfterRequestCallable = t.Callable[[ResponseClass], ResponseClass]
 # The return value of before_first_request functions is ignored.
 BeforeFirstRequestCallable = t.Callable[[], None]
 # A before_request function may return a value to stop request handling.
@@ -58,3 +62,28 @@ URLValuePreprocessorCallable = t.Callable[[t.Optional[str], t.Optional[dict]], N
 # https://github.com/pallets/flask/issues/4295
 # https://github.com/pallets/flask/issues/4297
 ErrorHandlerCallable = t.Callable[[t.Any], ResponseReturnValue]
+
+ShellContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]
+
+# TypeVars used by decorators so the decorated function keeps its
+# original type for downstream type inference.
+T_after_request = t.TypeVar("T_after_request", bound=AfterRequestCallable[t.Any])
+T_before_first_request = t.TypeVar(
+    "T_before_first_request", bound=BeforeFirstRequestCallable
+)
+T_before_request = t.TypeVar("T_before_request", bound=BeforeRequestCallable)
+T_error_handler = t.TypeVar("T_error_handler", bound=ErrorHandlerCallable)
+T_shell_context_processor = t.TypeVar(
+    "T_shell_context_processor", bound=ShellContextProcessorCallable
+)
+T_teardown = t.TypeVar("T_teardown", bound=TeardownCallable)
+T_template_context_processor = t.TypeVar(
+    "T_template_context_processor", bound=TemplateContextProcessorCallable
+)
+T_template_filter = t.TypeVar("T_template_filter", bound=TemplateFilterCallable)
+T_template_global = t.TypeVar("T_template_global", bound=TemplateGlobalCallable)
+T_template_test = t.TypeVar("T_template_test", bound=TemplateTestCallable)
+T_url_defaults = t.TypeVar("T_url_defaults", bound=URLDefaultCallable)
+T_url_value_preprocessor = t.TypeVar(
+    "T_url_value_preprocessor", bound=URLValuePreprocessorCallable
+)

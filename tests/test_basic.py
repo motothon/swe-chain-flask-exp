@@ -2129,3 +2129,35 @@ def test_response_class_autocorrect_can_be_restored(app, client):
         return flask.redirect("/target")
 
     assert client.get("/").headers["Location"] == "http://localhost/target"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "after_request",
+        "before_request",
+        "teardown_request",
+        "context_processor",
+        "url_value_preprocessor",
+        "url_defaults",
+        "before_first_request",
+        "teardown_appcontext",
+        "shell_context_processor",
+    ],
+)
+def test_callback_decorators_preserve_function_type(name):
+    """Decorators are typed with a TypeVar so the decorated function's
+    own type is preserved for type checkers, and return it unchanged."""
+    import typing as t
+
+    method = getattr(flask.Flask, name)
+    hints = t.get_type_hints(method)
+    assert isinstance(hints["f"], t.TypeVar)
+    assert hints["return"] is hints["f"]
+
+    app = flask.Flask(__name__)
+
+    def func(*args):
+        pass
+
+    assert getattr(app, name)(func) is func

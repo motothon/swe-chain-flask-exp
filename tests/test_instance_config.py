@@ -119,3 +119,67 @@ def test_egg_installed_paths(install_egg, modules_tmpdir, modules_tmpdir_prefix)
     finally:
         if "site_egg" in sys.modules:
             del sys.modules["site_egg"]
+
+
+@pytest.mark.parametrize("submodule_is_package", [True, False])
+def test_namespace_package_instance_path_uses_submodule_location(
+    tmp_path, monkeypatch, purge_module, submodule_is_package
+):
+    """A namespace package split across several sys.path entries uses
+    the instance folder of the project that provides the app."""
+    project1 = tmp_path / "project1"
+    project2 = tmp_path / "project2"
+    (project1 / "ns_split" / "other").mkdir(parents=True)
+    (project1 / "ns_split" / "other" / "__init__.py").write_text("")
+    app_src = "import flask\napp = flask.Flask(__name__)\n"
+
+    if submodule_is_package:
+        (project2 / "ns_split" / "app_pkg").mkdir(parents=True)
+        (project2 / "ns_split" / "app_pkg" / "__init__.py").write_text(app_src)
+    else:
+        (project2 / "ns_split").mkdir(parents=True)
+        (project2 / "ns_split" / "app_pkg.py").write_text(app_src)
+
+    # project1 comes first on sys.path, so it is the first namespace location
+    monkeypatch.syspath_prepend(str(project2))
+    monkeypatch.syspath_prepend(str(project1))
+    purge_module("ns_split")
+    purge_module("ns_split.app_pkg")
+
+    from ns_split.app_pkg import app
+
+    assert app.instance_path == str(project2 / "instance")
+
+
+def test_namespace_package_first_location_used_for_root(
+    tmp_path, monkeypatch, purge_module
+):
+    project1 = tmp_path / "project1"
+    project2 = tmp_path / "project2"
+    (project1 / "ns_root").mkdir(parents=True)
+    (project2 / "ns_root").mkdir(parents=True)
+    monkeypatch.syspath_prepend(str(project2))
+    monkeypatch.syspath_prepend(str(project1))
+    purge_module("ns_root")
+
+    app = flask.Flask("ns_root")
+    assert app.instance_path == str(project1 / "instance")
+
+
+def test_prefix_sibling_dir_is_not_installed(tmp_path, monkeypatch, purge_module):
+    """A directory that merely shares a string prefix with sys.prefix is
+    not inside the Python installation."""
+    prefix = tmp_path / "python"
+    prefix.mkdir()
+    project = tmp_path / "python-project"
+    project.mkdir()
+    (project / "prefix_sibling_app.py").write_text(
+        "import flask\napp = flask.Flask(__name__)\n"
+    )
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    monkeypatch.syspath_prepend(str(project))
+    purge_module("prefix_sibling_app")
+
+    from prefix_sibling_app import app
+
+    assert app.instance_path == str(project / "instance")

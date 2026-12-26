@@ -441,3 +441,15 @@ def test_custom_jinja_env():
 
     app = CustomFlask(__name__)
     assert isinstance(app.jinja_env, CustomEnvironment)
+
+
+@pytest.mark.parametrize(
+    ("func", "arg"),
+    [
+        (flask.render_template, "simple_template.html"),
+        (flask.render_template_string, "{{ 1 }}"),
+    ],
+)
+def test_render_outside_app_context_has_clear_error(func, arg):
+    with pytest.raises(RuntimeError, match="application context"):
+        func(arg)

@@ -1,5 +1,23 @@
 .. currentmodule:: flask
 
+Version 2.1.3
+-------------
+
+Unreleased
+
+-   Only import optional CLI dependencies (python-dotenv, ``ssl``) when
+    the feature that needs them is used.
+-   Automatic ``instance_path`` detection for a namespace package uses
+    the namespace location that contains the imported submodule. A path
+    is only treated as installed if it is inside ``sys.prefix``, not
+    just sharing a string prefix with it.
+-   ``render_template`` and ``render_template_string`` raise a clear
+    ``RuntimeError`` when used outside an application context.
+-   Relax typing for ``after_request`` and other callback decorators.
+    Decorators preserve the decorated function's type, and
+    ``after_request`` functions may annotate a ``Response`` subclass.
+
+
 Version 2.1.2
 -------------
 

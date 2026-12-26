@@ -16,7 +16,6 @@ from flask import Blueprint
 from flask import current_app
 from flask import Flask
 from flask.cli import AppGroup
-from flask.cli import dotenv
 from flask.cli import find_best_app
 from flask.cli import FlaskGroup
 from flask.cli import get_version
@@ -574,7 +573,31 @@ class TestRoutes:
         assert "No routes were registered." in result.output
 
 
+try:
+    import dotenv
+except ImportError:
+    dotenv = None
+
 need_dotenv = pytest.mark.skipif(dotenv is None, reason="dotenv is not installed")
+
+
+def test_cli_import_does_not_load_optional_modules(tmp_path):
+    """Importing flask.cli must not import dotenv or ssl up front."""
+    import subprocess
+
+    code = (
+        "import sys\n"
+        "sys.modules['dotenv'] = None\n"
+        "sys.modules['ssl'] = None\n"
+        "import flask.cli\n"
+        "assert not hasattr(flask.cli, 'dotenv')\n"
+        "assert not hasattr(flask.cli, 'ssl')\n"
+        "assert flask.cli.load_dotenv() is False\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], cwd=str(tmp_path), capture_output=True
+    )
+    assert result.returncode == 0, result.stderr.decode()
 
 
 @need_dotenv
@@ -612,11 +635,12 @@ def test_dotenv_path(monkeypatch):
     assert "FOO" in os.environ
 
 
-def test_dotenv_optional(monkeypatch):
-    monkeypatch.setattr("flask.cli.dotenv", None)
+def test_dotenv_optional(monkeypatch, capsys):
+    monkeypatch.setitem(sys.modules, "dotenv", None)
     monkeypatch.chdir(test_path)
-    load_dotenv()
+    assert load_dotenv() is False
     assert "FOO" not in os.environ
+    assert "pip install python-dotenv" in capsys.readouterr().err
 
 
 @need_dotenv
@@ -692,8 +716,8 @@ def test_run_cert_import(monkeypatch):
 
 
 def test_run_cert_no_ssl(monkeypatch):
-    monkeypatch.setattr("flask.cli.ssl", None)
-    with pytest.raises(click.BadParameter):
+    monkeypatch.setitem(sys.modules, "ssl", None)
+    with pytest.raises(click.BadParameter, match="SSL support"):
         run_command.make_context("run", ["--cert", "not_here"])
 
 
