@@ -261,6 +261,24 @@ def prepare_import(path):
     return ".".join(module_name[::-1])
 
 
+def _import_error_is_internal(tb):
+    """Check if an ImportError raised by ``__import__`` in
+    :func:`locate_app` came from code inside the imported module (or one
+    of its dependencies), rather than from the module itself not being
+    found. Frames belonging to the import machinery are ignored, since
+    some Python versions do not strip them from the traceback.
+    """
+    tb = tb.tb_next
+
+    while tb is not None:
+        if not tb.tb_frame.f_code.co_filename.startswith("<frozen importlib"):
+            return True
+
+        tb = tb.tb_next
+
+    return False
+
+
 def locate_app(script_info, module_name, app_name, raise_if_not_found=True):
     __traceback_hide__ = True  # noqa: F841
 
@@ -269,7 +287,7 @@ def locate_app(script_info, module_name, app_name, raise_if_not_found=True):
     except ImportError:
         # Reraise the ImportError if it occurred within the imported module.
         # Determine this by checking whether the trace has a depth > 1.
-        if sys.exc_info()[2].tb_next:
+        if _import_error_is_internal(sys.exc_info()[2]):
             raise NoAppException(
                 f"While importing {module_name!r}, an ImportError was"
                 f" raised:\n\n{traceback.format_exc()}"

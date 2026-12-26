@@ -755,3 +755,61 @@ def test_click_7_deprecated():
             pytest.deprecated_call(cli_main, match=".* Click 7 is deprecated")
         else:
             cli_main()
+
+
+def test_locate_app_import_error_shows_traceback(test_apps):
+    info = ScriptInfo()
+
+    with pytest.raises(NoAppException) as exc_info:
+        locate_app(info, "cliapp.importerrorapp", None)
+
+    message = exc_info.value.format_message()
+    assert "While importing 'cliapp.importerrorapp'" in message
+    assert "Traceback (most recent call last)" in message
+    assert "importerrorapp.py" in message
+    assert "raise ImportError()" in message
+
+
+def test_locate_app_nested_import_error_shows_traceback(tmp_path, monkeypatch):
+    (tmp_path / "flask_dep_broken.py").write_text("import flask_missing_dep_xyz\n")
+    (tmp_path / "flask_app_with_broken_dep.py").write_text(
+        "import flask\nimport flask_dep_broken\napp = flask.Flask(__name__)\n"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    info = ScriptInfo()
+
+    with pytest.raises(NoAppException) as exc_info:
+        locate_app(info, "flask_app_with_broken_dep", None)
+
+    message = exc_info.value.format_message()
+    assert "an ImportError was raised" in message
+    assert "flask_dep_broken.py" in message
+    assert "flask_missing_dep_xyz" in message
+
+    for name in ("flask_dep_broken", "flask_app_with_broken_dep"):
+        sys.modules.pop(name, None)
+
+
+def test_locate_app_missing_module_is_not_traceback(test_apps):
+    info = ScriptInfo()
+
+    with pytest.raises(NoAppException) as exc_info:
+        locate_app(info, "flask_module_does_not_exist_xyz", None)
+
+    message = exc_info.value.format_message()
+    assert message == "Could not import 'flask_module_does_not_exist_xyz'."
+
+    with pytest.raises(NoAppException) as exc_info:
+        locate_app(info, "cliapp.does_not_exist_xyz", None)
+
+    assert "Could not import" in exc_info.value.format_message()
+    assert "Traceback" not in exc_info.value.format_message()
+
+
+def test_cli_shows_import_error_traceback(test_apps, runner):
+    cli = FlaskGroup(create_app=None)
+    result = runner.invoke(
+        cli, ["--help"], env={"FLASK_APP": "cliapp.importerrorapp"}
+    )
+    assert "Traceback" in result.output
+    assert "importerrorapp.py" in result.output

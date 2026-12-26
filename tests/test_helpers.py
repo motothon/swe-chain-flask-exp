@@ -359,3 +359,29 @@ class TestHelpers:
 
         with pytest.raises(ValueError):
             app.open_resource("static/index.html", mode)
+
+
+def test_get_root_path_module_file_none(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from flask.helpers import get_root_path
+
+    mod = types.ModuleType("flask_test_file_none")
+    mod.__file__ = None
+    monkeypatch.setitem(sys.modules, "flask_test_file_none", mod)
+    # Falls through to the loader check; with no loader, uses the cwd.
+    monkeypatch.chdir(tmp_path)
+    assert get_root_path("flask_test_file_none") == os.getcwd()
+
+
+def test_get_root_path_module_file_set(monkeypatch, tmp_path):
+    import sys
+    import types
+
+    from flask.helpers import get_root_path
+
+    mod = types.ModuleType("flask_test_file_set")
+    mod.__file__ = str(tmp_path / "mod.py")
+    monkeypatch.setitem(sys.modules, "flask_test_file_set", mod)
+    assert get_root_path("flask_test_file_set") == str(tmp_path)

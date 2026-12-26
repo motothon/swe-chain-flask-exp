@@ -128,9 +128,21 @@ def after_this_request(f: AfterRequestCallable) -> AfterRequestCallable:
     modify a response.  For instance think of a decorator that wants to add
     some headers without converting the return value into a response object.
 
+    .. versionchanged:: 2.0.3
+        Raises a :exc:`RuntimeError` with a clear message if there is
+        no active request context.
+
     .. versionadded:: 0.9
     """
-    _request_ctx_stack.top._after_request_functions.append(f)
+    top = _request_ctx_stack.top
+
+    if top is None:
+        raise RuntimeError(
+            "This decorator can only be used when a request context is"
+            " active, such as within a view function."
+        )
+
+    top._after_request_functions.append(f)
     return f
 
 
@@ -156,14 +168,18 @@ def copy_current_request_context(f: t.Callable) -> t.Callable:
             gevent.spawn(do_some_work)
             return 'Regular response'
 
+    .. versionchanged:: 2.0.3
+        The error message when there is no active request context is
+        clearer.
+
     .. versionadded:: 0.10
     """
     top = _request_ctx_stack.top
+
     if top is None:
         raise RuntimeError(
-            "This decorator can only be used at local scopes "
-            "when a request context is on the stack.  For instance within "
-            "view functions."
+            "This decorator can only be used when a request context is"
+            " active, such as within a view function."
         )
     reqctx = top.copy()
 

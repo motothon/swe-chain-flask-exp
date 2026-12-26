@@ -420,3 +420,78 @@ def test_dumps_decimal(app, app_ctx):
 
     assert json.dumps(decimal.Decimal("0.3")) == '"0.3"'
     assert json.dumps([decimal.Decimal("1.0"), 2]) == '["1.0", 2]'
+
+
+def _capture_cls(monkeypatch, name):
+    import json as _json
+
+    seen = {}
+    real = getattr(_json, name)
+
+    def wrapper(*args, **kwargs):
+        seen["cls"] = kwargs.get("cls", "unset")
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(_json, name, wrapper)
+    return seen
+
+
+def test_default_decoder_uses_builtin_fast_path(app, monkeypatch):
+    seen = _capture_cls(monkeypatch, "loads")
+
+    with app.app_context():
+        assert flask.json.loads('{"a": 1}') == {"a": 1}
+
+    assert seen["cls"] == "unset"
+
+    assert flask.json.loads('{"a": 1}') == {"a": 1}
+    assert seen["cls"] == "unset"
+
+
+def test_builtin_encoder_class_uses_fast_path(app, monkeypatch):
+    import json as _json
+
+    app.json_encoder = _json.JSONEncoder
+    seen = _capture_cls(monkeypatch, "dumps")
+
+    with app.app_context():
+        assert flask.json.dumps({"a": 1}) == '{"a": 1}'
+
+    assert seen["cls"] == "unset"
+
+
+def test_default_encoder_keeps_flask_behavior(app, monkeypatch):
+    seen = _capture_cls(monkeypatch, "dumps")
+
+    with app.app_context():
+        rv = flask.json.dumps(uuid.UUID(int=0))
+
+    assert seen["cls"] is flask.json.JSONEncoder
+    assert rv == '"00000000-0000-0000-0000-000000000000"'
+
+
+def test_custom_decoder_still_used(app, client):
+    class Decoder(flask.json.JSONDecoder):
+        def __init__(self, *args, **kwargs):
+            kwargs["object_hook"] = lambda d: {"custom": d}
+            super().__init__(*args, **kwargs)
+
+    app.json_decoder = Decoder
+    bp = flask.Blueprint("bp", __name__)
+    bp.json_decoder = flask.json.JSONDecoder
+
+    @app.route("/app", methods=["POST"])
+    def app_view():
+        return flask.jsonify(flask.request.get_json())
+
+    @bp.route("/bp", methods=["POST"])
+    def bp_view():
+        return flask.jsonify(flask.request.get_json())
+
+    app.register_blueprint(bp)
+
+    rv = client.post("/app", json={"a": 1})
+    assert rv.get_json() == {"custom": {"a": 1}}
+    # The blueprint explicitly uses the default decoder.
+    rv = client.post("/bp", json={"a": 1})
+    assert rv.get_json() == {"a": 1}

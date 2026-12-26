@@ -51,3 +51,29 @@ def test_static_folder_accepts_pathlike():
         assert os.PathLike in hint.__args__
         assert str in hint.__args__
         assert type(None) in hint.__args__
+
+
+def test_errorhandler_is_generic_over_registered_exception():
+    from flask.scaffold import Scaffold
+
+    hints = Scaffold.register_error_handler.__annotations__
+    assert "GenericException" in str(hints["f"])
+    assert "GenericException" in str(hints["code_or_exception"])
+    assert "GenericException" in str(Scaffold.errorhandler.__annotations__["return"])
+
+
+def test_specific_error_handler_runs_unchanged():
+    app = flask.Flask(__name__)
+
+    def handle_key_error(e: KeyError) -> ft.ResponseReturnValue:
+        return f"key {e.args[0]}", 400
+
+    app.register_error_handler(KeyError, handle_key_error)
+
+    @app.route("/")
+    def index():
+        raise KeyError("x")
+
+    rv = app.test_client().get("/")
+    assert rv.status_code == 400
+    assert rv.data == b"key x"

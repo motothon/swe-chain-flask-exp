@@ -422,3 +422,45 @@ def test_client_pop_all_preserved(app, req_ctx, client):
 
     # only req_ctx fixture should still be pushed
     assert flask._request_ctx_stack.top is req_ctx
+
+
+def test_client_as_tuple_deprecated(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    with pytest.deprecated_call(match="as_tuple"):
+        environ, rv = client.get("/", as_tuple=True)
+
+    assert rv.data == b"ok"
+    assert environ["PATH_INFO"] == "/"
+
+    # Passing a false value still warns, but returns only the response.
+    with pytest.deprecated_call(match="as_tuple"):
+        rv = client.get("/", as_tuple=False)
+
+    assert rv.data == b"ok"
+
+
+def test_client_without_as_tuple_does_not_warn(app, client, recwarn):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    rv = client.get("/")
+    assert rv.data == b"ok"
+    assert rv.request.environ["PATH_INFO"] == "/"
+    assert not [w for w in recwarn if issubclass(w.category, DeprecationWarning)]
+
+
+def test_client_as_tuple_deprecation_points_at_caller(app, client):
+    @app.route("/")
+    def index():
+        return "ok"
+
+    with pytest.warns(DeprecationWarning) as record:
+        client.get("/", as_tuple=True)
+
+    # Only Flask's warning is shown, attributed to the calling test file.
+    assert len(record) == 1
+    assert record[0].filename == __file__

@@ -318,3 +318,32 @@ def test_normal_environ_completes():
 
     response = app.test_client().get("/", headers={"host": "xn--on-0ia.com"})
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    "decorator", [flask.after_this_request, flask.copy_current_request_context]
+)
+def test_request_decorators_require_request_context(app, decorator):
+    def f(*args):
+        pass
+
+    with pytest.raises(RuntimeError, match="request context"):
+        decorator(f)
+
+    # An app context alone is not enough.
+    with app.app_context():
+        with pytest.raises(RuntimeError, match="request context"):
+            decorator(f)
+
+
+def test_after_this_request_in_request(app, client):
+    @app.route("/")
+    def index():
+        @flask.after_this_request
+        def add_header(response):
+            response.headers["X-Foo"] = "a"
+            return response
+
+        return "ok"
+
+    assert client.get("/").headers["X-Foo"] == "a"
