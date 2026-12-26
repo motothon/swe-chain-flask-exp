@@ -19,7 +19,6 @@ from flask import current_app
 from flask import Flask
 from flask.cli import AppGroup
 from flask.cli import DispatchingApp
-from flask.cli import dotenv
 from flask.cli import find_best_app
 from flask.cli import FlaskGroup
 from flask.cli import get_version
@@ -570,7 +569,16 @@ class TestRoutes:
         assert "No routes were registered." in result.output
 
 
-need_dotenv = pytest.mark.skipif(dotenv is None, reason="dotenv is not installed")
+def _has_dotenv():
+    try:
+        import dotenv  # noqa: F401
+    except ImportError:
+        return False
+
+    return True
+
+
+need_dotenv = pytest.mark.skipif(not _has_dotenv(), reason="dotenv is not installed")
 
 
 @need_dotenv
@@ -609,10 +617,49 @@ def test_dotenv_path(monkeypatch):
 
 
 def test_dotenv_optional(monkeypatch):
-    monkeypatch.setattr("flask.cli.dotenv", None)
+    monkeypatch.setitem(sys.modules, "dotenv", None)
     monkeypatch.chdir(test_path)
     load_dotenv()
     assert "FOO" not in os.environ
+
+
+def test_dotenv_optional_attribute(monkeypatch):
+    monkeypatch.setattr("flask.cli.dotenv", None)
+    monkeypatch.chdir(test_path)
+    assert not load_dotenv()
+    assert "FOO" not in os.environ
+
+
+def test_optional_dependencies_not_imported():
+    # Importing the CLI and running unrelated commands must not import
+    # the optional dotenv, ssl, or metadata support modules.
+    code = (
+        "import sys\n"
+        "for name in ('dotenv', 'ssl', 'importlib_metadata',"
+        " 'importlib.metadata'):\n"
+        "    sys.modules[name] = None\n"
+        "import flask.cli\n"
+        "from click.testing import CliRunner\n"
+        "cli = flask.cli.AppGroup()\n"
+        "@cli.command(with_appcontext=False)\n"
+        "def hello():\n"
+        "    print('hello')\n"
+        "result = CliRunner().invoke(cli, ['hello'])\n"
+        "assert result.exit_code == 0, result.output\n"
+        "assert result.output == 'hello\\n'\n"
+    )
+    import subprocess
+
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(sys.path)
+    subprocess.run([sys.executable, "-c", code], check=True, env=env)
+
+
+def test_cert_requires_ssl(monkeypatch, runner):
+    monkeypatch.setitem(sys.modules, "ssl", None)
+
+    with pytest.raises(click.BadParameter, match="SSL support"):
+        run_command.make_context("run", ["--cert", __file__])
 
 
 @need_dotenv

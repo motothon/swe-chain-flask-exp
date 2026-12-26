@@ -18,25 +18,63 @@ from .helpers import get_debug_flag
 from .helpers import get_env
 from .helpers import get_load_dotenv
 
-try:
-    import dotenv
-except ImportError:
-    dotenv = None
+_OPTIONAL_MODULES = ("dotenv", "ssl", "metadata")
 
-if sys.version_info >= (3, 10):
-    from importlib import metadata
-else:
+
+def _import_metadata():
+    """Import the ``importlib.metadata`` implementation used for plugin
+    command discovery. This is only done when plugin commands are
+    loaded, not when the CLI module is imported.
+    """
+    if sys.version_info >= (3, 10):
+        from importlib import metadata
+    else:
+        try:
+            # Use the backport if it's installed, it supports the "group"
+            # argument for selecting entry points.
+            import importlib_metadata as metadata
+        except ImportError:
+            from importlib import metadata  # type: ignore[no-redef]
+
+    return metadata
+
+
+def _import_optional(name):
+    """Lazily import an optional support module, returning ``None`` if
+    it is not available.
+
+    Setting the module attribute (for example ``flask.cli.dotenv``) to
+    ``None`` explicitly marks the support as unavailable.
+    """
+    if name in globals() and globals()[name] is None:
+        return None
+
     try:
-        # Use the backport if it's installed, it supports the "group"
-        # argument for selecting entry points.
-        import importlib_metadata as metadata
-    except ImportError:
-        from importlib import metadata  # type: ignore[no-redef]
+        if name == "dotenv":
+            import dotenv
 
-try:
-    import ssl
-except ImportError:
-    ssl = None  # type: ignore
+            return dotenv
+
+        if name == "ssl":
+            import ssl
+
+            return ssl
+    except ImportError:
+        return None
+
+    raise ValueError(name)  # pragma: no cover
+
+
+def __getattr__(name):
+    # Provide access to the optional modules without importing them when
+    # the CLI module is imported.
+    if name == "metadata":
+        return _import_metadata()
+
+    if name in _OPTIONAL_MODULES:
+        return _import_optional(name)
+
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 class NoAppException(click.UsageError):
@@ -465,6 +503,8 @@ def _get_command_entry_points():
     :mod:`importlib.metadata` (or the ``importlib_metadata`` backport),
     without depending on ``setuptools`` or ``pkg_resources``.
     """
+    metadata = _import_metadata()
+
     try:
         return metadata.entry_points(group="flask.commands")
     except TypeError:
@@ -624,6 +664,8 @@ def load_dotenv(path=None):
 
     .. versionadded:: 1.0
     """
+    dotenv = _import_optional("dotenv")
+
     if dotenv is None:
         if path or os.path.isfile(".env") or os.path.isfile(".flaskenv"):
             click.secho(
@@ -700,6 +742,8 @@ class CertParamType(click.ParamType):
         self.path_type = click.Path(exists=True, dir_okay=False, resolve_path=True)
 
     def convert(self, value, param, ctx):
+        ssl = _import_optional("ssl")
+
         if ssl is None:
             raise click.BadParameter(
                 'Using "--cert" requires Python to be compiled with SSL support.',
@@ -738,7 +782,8 @@ def _validate_key(ctx, param, value):
     """
     cert = ctx.params.get("cert")
     is_adhoc = cert == "adhoc"
-    is_context = ssl and isinstance(cert, ssl.SSLContext)
+    ssl = _import_optional("ssl")
+    is_context = ssl is not None and isinstance(cert, ssl.SSLContext)
 
     if value is not None:
         if is_adhoc:

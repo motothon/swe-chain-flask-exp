@@ -42,6 +42,59 @@ def test_uninstalled_module_paths(modules_tmpdir, purge_module):
     assert app.instance_path == str(modules_tmpdir.join("instance"))
 
 
+def test_uninstalled_namespace_paths(tmpdir, monkeypatch, purge_module):
+    def create_namespace(package):
+        project = tmpdir.join(f"project-{package}")
+        monkeypatch.syspath_prepend(str(project))
+        project.join("namespace").join(package).join("__init__.py").write(
+            "import flask\napp = flask.Flask(__name__)\n", ensure=True
+        )
+        return project
+
+    project1 = create_namespace("package1")
+    # project2 is first on sys.path, so it is the first namespace location
+    _ = create_namespace("package2")
+    purge_module("namespace.package1")
+    purge_module("namespace")
+
+    from namespace.package1 import app
+
+    assert app.instance_path == str(project1.join("instance"))
+
+
+def test_uninstalled_namespace_module_paths(tmpdir, monkeypatch, purge_module):
+    def create_namespace(module):
+        project = tmpdir.join(f"project-{module}")
+        monkeypatch.syspath_prepend(str(project))
+        project.join("nsmodules").join(f"{module}.py").write(
+            "import flask\napp = flask.Flask(__name__)\n", ensure=True
+        )
+        return project
+
+    project1 = create_namespace("module1")
+    _ = create_namespace("module2")
+    purge_module("nsmodules.module1")
+    purge_module("nsmodules")
+
+    from nsmodules.module1 import app
+
+    assert app.instance_path == str(project1.join("instance"))
+
+
+def test_prefix_requires_path_inside(tmpdir, monkeypatch):
+    # A sibling directory sharing a string prefix with sys.prefix is not
+    # inside the installation.
+    prefix = tmpdir.mkdir("py")
+    other = tmpdir.mkdir("py-other")
+    monkeypatch.setattr(sys, "prefix", str(prefix))
+    monkeypatch.setattr(
+        "flask.scaffold._find_package_path", lambda import_name: str(other)
+    )
+    from flask.scaffold import find_package
+
+    assert find_package("anything") == (None, str(other))
+
+
 @pytest.mark.xfail(reason="weird interaction with tox")
 def test_uninstalled_package_paths(modules_tmpdir, purge_module):
     app = modules_tmpdir.mkdir("config_package_app")

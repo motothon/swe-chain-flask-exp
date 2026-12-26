@@ -441,3 +441,16 @@ def test_custom_jinja_env():
 
     app = CustomFlask(__name__)
     assert isinstance(app.jinja_env, CustomEnvironment)
+
+
+def test_render_template_requires_app_context():
+    with pytest.raises(RuntimeError, match="application context is active"):
+        flask.render_template("simple_template.html")
+
+    with pytest.raises(RuntimeError, match="application context is active"):
+        flask.render_template_string("{{ 1 }}")
+
+
+def test_render_template_string_in_app_context(app):
+    with app.app_context():
+        assert flask.render_template_string("{{ 1 + 1 }}") == "2"

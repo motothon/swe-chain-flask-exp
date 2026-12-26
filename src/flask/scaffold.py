@@ -1,5 +1,6 @@
 import importlib.util
 import os
+import pathlib
 import pkgutil
 import sys
 import typing as t
@@ -19,6 +20,7 @@ from .helpers import locked_cached_property
 from .helpers import send_from_directory
 from .templating import _default_template_ctx_processor
 from .typing import AfterRequestCallable
+from .typing import AfterRequestDecorator
 from .typing import AppOrBlueprintKey
 from .typing import BeforeRequestCallable
 from .typing import ErrorHandlerCallable
@@ -557,7 +559,7 @@ class Scaffold:
         return f
 
     @setupmethod
-    def after_request(self, f: AfterRequestCallable) -> AfterRequestCallable:
+    def after_request(self, f: AfterRequestDecorator) -> AfterRequestDecorator:
         """Register a function to run after each request to this object.
 
         The function is called with the response object, and must return
@@ -776,8 +778,19 @@ def _matching_loader_thinks_module_is_package(loader, mod_name):
     )
 
 
-def _find_package_path(root_mod_name):
+def _path_is_relative_to(path: pathlib.PurePath, base: str) -> bool:
+    # Path.is_relative_to doesn't exist until Python 3.9
+    try:
+        path.relative_to(base)
+        return True
+    except ValueError:
+        return False
+
+
+def _find_package_path(import_name):
     """Find the path that contains the package or module."""
+    root_mod_name, _, _ = import_name.partition(".")
+
     try:
         spec = importlib.util.find_spec(root_mod_name)
 
@@ -793,7 +806,34 @@ def _find_package_path(root_mod_name):
     else:
         # namespace package
         if spec.origin in {"namespace", None}:
-            return os.path.dirname(next(iter(spec.submodule_search_locations)))
+            search_locations = list(spec.submodule_search_locations)
+            package_path = None
+
+            if import_name != root_mod_name:
+                try:
+                    package_spec = importlib.util.find_spec(import_name)
+                except (ImportError, ValueError):
+                    package_spec = None
+
+                if package_spec is not None:
+                    if package_spec.submodule_search_locations:
+                        package_path = pathlib.Path(
+                            os.path.commonpath(
+                                list(package_spec.submodule_search_locations)
+                            )
+                        )
+                    elif package_spec.origin not in {None, "namespace"}:
+                        package_path = pathlib.Path(package_spec.origin).parent
+
+            if package_path is not None:
+                # Pick the location in the namespace that contains the
+                # imported submodule.
+                for location in search_locations:
+                    if _path_is_relative_to(package_path, location):
+                        return os.path.dirname(location)
+
+            # Otherwise pick the first location.
+            return os.path.dirname(search_locations[0])
         # a package (with __init__.py)
         elif spec.submodule_search_locations:
             return os.path.dirname(os.path.dirname(spec.origin))
@@ -841,12 +881,11 @@ def find_package(import_name: str):
     for import. If the package is not installed, it's assumed that the
     package was imported from the current working directory.
     """
-    root_mod_name, _, _ = import_name.partition(".")
-    package_path = _find_package_path(root_mod_name)
+    package_path = _find_package_path(import_name)
     py_prefix = os.path.abspath(sys.prefix)
 
     # installed to the system
-    if package_path.startswith(py_prefix):
+    if _path_is_relative_to(pathlib.PurePath(package_path), py_prefix):
         return py_prefix, package_path
 
     site_parent, site_folder = os.path.split(package_path)

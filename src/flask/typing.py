@@ -36,7 +36,10 @@ ResponseReturnValue = t.Union[
 ]
 
 AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints are named
-AfterRequestCallable = t.Callable[["Response"], "Response"]
+# Accept any argument type so that functions annotated with a Response
+# subclass (such as the app's response_class) are accepted.
+AfterRequestCallable = t.Callable[[t.Any], "Response"]
+AfterRequestDecorator = t.TypeVar("AfterRequestDecorator", bound=AfterRequestCallable)
 BeforeFirstRequestCallable = t.Callable[[], None]
 BeforeRequestCallable = t.Callable[[], t.Optional[ResponseReturnValue]]
 TeardownCallable = t.Callable[[t.Optional[BaseException]], None]
@@ -44,6 +47,8 @@ TemplateContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]
 TemplateFilterCallable = t.Callable[..., t.Any]
 TemplateGlobalCallable = t.Callable[..., t.Any]
 TemplateTestCallable = t.Callable[..., bool]
+RouteCallable = t.Callable[..., ResponseReturnValue]
+RouteDecorator = t.TypeVar("RouteDecorator", bound=RouteCallable)
 URLDefaultCallable = t.Callable[[str, dict], None]
 URLValuePreprocessorCallable = t.Callable[[t.Optional[str], t.Optional[dict]], None]
 # This should take Exception, but that either breaks typing the argument
