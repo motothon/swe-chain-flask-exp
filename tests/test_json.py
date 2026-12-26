@@ -505,3 +505,15 @@ def test_json_load_utf8_bytes(app, app_ctx):
     data = '{"k": "\u00e9"}'.encode()
     assert flask.json.loads(data) == {"k": "\u00e9"}
     assert flask.json.load(io.BytesIO(data)) == {"k": "\u00e9"}
+
+
+@pytest.mark.parametrize("data", ['{"a": "ä"}', '{"a": "ä"}'.encode()])
+def test_loads_str_and_bytes(app, data):
+    assert json.loads(data, app=app) == {"a": "ä"}
+
+
+def test_loads_type_hint_accepts_bytes():
+    import typing as t
+
+    hint = json.loads.__annotations__["s"]
+    assert set(t.get_args(hint)) == {str, bytes}
