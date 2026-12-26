@@ -1,9 +1,18 @@
 .. currentmodule:: flask
 
-Version 2.3.1
+Version 2.3.2
 -------------
 
 Unreleased
+
+-   Set ``Vary: Cookie`` header when the session is accessed, modified, cleared,
+    or refreshed.
+-   Update Werkzeug requirement to >=2.3.3 to apply recent bug fixes.
+
+Version 2.3.1
+-------------
+
+Released 2023-04-25
 
 -   Restore deprecated ``from flask import Markup``.
 

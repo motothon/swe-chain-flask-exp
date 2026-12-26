@@ -220,19 +220,12 @@ class FlaskClient(Client):
                 session_interface.save_session(app, sess, resp)
 
             if hasattr(self, "_update_cookies_from_response"):
-                try:
-                    # Werkzeug>=2.3.3
-                    self._update_cookies_from_response(
-                        ctx.request.host.partition(":")[0],
-                        ctx.request.path,
-                        resp.headers.getlist("Set-Cookie"),
-                    )
-                except TypeError:
-                    # Werkzeug>=2.3.0,<2.3.3
-                    self._update_cookies_from_response(  # type: ignore[call-arg]
-                        ctx.request.host.partition(":")[0],
-                        resp.headers.getlist("Set-Cookie"),  # type: ignore[arg-type]
-                    )
+                # Werkzeug>=2.3.3
+                self._update_cookies_from_response(
+                    ctx.request.host.partition(":")[0],
+                    ctx.request.path,
+                    resp.headers.getlist("Set-Cookie"),
+                )
             else:
                 headers = resp.get_wsgi_headers(ctx.request.environ)
                 self.cookie_jar.extract_wsgi(  # type: ignore[union-attr]

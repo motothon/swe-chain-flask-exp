@@ -653,6 +653,12 @@ def test_session_vary_cookie_empty_clear_and_refresh(app, client):
     def untouched():
         return ""
 
+    @app.route("/own-vary")
+    def own_vary():
+        response = flask.Response()
+        response.vary.update(("Accept-Encoding", "Cookie"))
+        return response
+
     def vary(path):
         return client.get(path).headers.get_all("Vary")
 
@@ -667,11 +673,15 @@ def test_session_vary_cookie_empty_clear_and_refresh(app, client):
     assert "Set-Cookie" in rv.headers
     assert rv.headers.get_all("Vary") == ["Cookie"]
 
-    # a permanent session refreshed without being accessed does not vary
+    # a permanent session refreshed without being accessed still varies
     client.get("/permanent")
     rv = client.get("/untouched")
     assert "Set-Cookie" in rv.headers
-    assert "Vary" not in rv.headers
+    assert rv.headers.get_all("Vary") == ["Cookie"]
+
+    # a route that already sets Vary: Cookie is not duplicated on refresh
+    rv = client.get("/own-vary")
+    assert rv.headers.get_all("Vary") == ["Accept-Encoding, Cookie"]
 
     # with refresh disabled, an untouched session does not vary
     app.config["SESSION_REFRESH_EACH_REQUEST"] = False
