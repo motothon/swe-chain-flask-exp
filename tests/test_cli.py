@@ -911,10 +911,27 @@ def test_server_banner(monkeypatch, capsys, debug):
     out = capsys.readouterr().out
     assert " * Serving Flask app 'hello'" in out
     assert f" * Debug mode: {'on' if debug else 'off'}" in out
-    # The warning is always shown, there is no environment line.
-    assert "WARNING: This is a development server." in out
+    # Werkzeug shows the development server warning, Flask doesn't
+    # duplicate it. There is no environment line.
+    assert "WARNING: This is a development server." not in out
     assert "Environment" not in out
     assert "lazy loading" not in out
+
+
+def test_shell_banner_does_not_show_env(runner, monkeypatch):
+    import code
+
+    banners = []
+    monkeypatch.setattr(code, "interact", lambda banner, local: banners.append(banner))
+    monkeypatch.setenv("FLASK_ENV", "development")
+    app = Flask("testapp")
+    cli = FlaskGroup(create_app=lambda: app)
+    result = runner.invoke(cli, ["shell"])
+    assert result.exit_code == 0, result.output
+    assert len(banners) == 1
+    assert "App: testapp" in banners[0]
+    assert "Environment" not in banners[0]
+    assert "development" not in banners[0]
 
 
 def test_server_banner_hidden_in_reloader(monkeypatch, capsys):

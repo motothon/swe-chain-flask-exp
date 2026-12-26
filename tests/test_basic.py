@@ -2411,6 +2411,29 @@ def test_propagate_exceptions_deprecated(app, client):
     assert client.get("/").status_code == 500
 
 
+def test_env_defaults_to_production(monkeypatch):
+    monkeypatch.delenv("FLASK_ENV", raising=False)
+    monkeypatch.delenv("FLASK_DEBUG", raising=False)
+    app = flask.Flask(__name__)
+    assert app.config["ENV"] == "production"
+    assert app.debug is False
+
+    with pytest.deprecated_call(match="'app.env' is deprecated"):
+        assert app.env == "production"
+
+
+def test_env_defaults_to_production_after_run_load_dotenv(monkeypatch):
+    import werkzeug.serving
+
+    monkeypatch.delenv("FLASK_ENV", raising=False)
+    monkeypatch.delenv("FLASK_DEBUG", raising=False)
+    monkeypatch.delenv("FLASK_RUN_FROM_CLI", raising=False)
+    monkeypatch.setattr(werkzeug.serving, "run_simple", lambda *a, **kw: None)
+    app = flask.Flask(__name__)
+    app.run()
+    assert app.config["ENV"] == "production"
+
+
 def test_env_deprecated_but_compatible(monkeypatch, capsys):
     monkeypatch.setenv("FLASK_ENV", "development")
     monkeypatch.delenv("FLASK_DEBUG", raising=False)

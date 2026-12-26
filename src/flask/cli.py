@@ -774,9 +774,12 @@ def show_server_banner(debug, app_import_path):
     """Show extra startup messages the first time the server is run,
     ignoring the reloader.
 
+    .. versionchanged:: 2.2.2
+        The development server warning is no longer shown here, Werkzeug
+        shows it when the server starts.
+
     .. versionchanged:: 2.2
-        The environment and lazy loading state are no longer shown. The
-        development server warning is always shown.
+        The environment and lazy loading state are no longer shown.
     """
     if is_running_from_reloader():
         return
@@ -786,13 +789,6 @@ def show_server_banner(debug, app_import_path):
 
     if debug is not None:
         click.echo(f" * Debug mode: {'on' if debug else 'off'}")
-
-    click.secho(
-        "WARNING: This is a development server. Do not use it in a production"
-        " deployment. Use a production WSGI server instead.",
-        fg="red",
-        bold=True,
-    )
 
 
 class CertParamType(click.ParamType):
