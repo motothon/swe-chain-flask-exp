@@ -1,3 +1,4 @@
+import os
 import typing as t
 from collections import defaultdict
 from functools import update_wrapper
@@ -6,6 +7,7 @@ from .scaffold import _endpoint_from_view_func
 from .scaffold import _sentinel
 from .scaffold import Scaffold
 from .typing import T_after_request
+from .typing import T_before_first_request
 from .typing import T_before_request
 from .typing import T_error_handler
 from .typing import T_teardown
@@ -179,7 +181,7 @@ class Blueprint(Scaffold):
         self,
         name: str,
         import_name: str,
-        static_folder: t.Optional[str] = None,
+        static_folder: t.Optional[t.Union[str, os.PathLike]] = None,
         static_url_path: t.Optional[str] = None,
         template_folder: t.Optional[str] = None,
         url_prefix: t.Optional[str] = None,
@@ -545,7 +547,9 @@ class Blueprint(Scaffold):
         )
         return f
 
-    def before_app_first_request(self, f: T_before_request) -> T_before_request:
+    def before_app_first_request(
+        self, f: T_before_first_request
+    ) -> T_before_first_request:
         """Like :meth:`Flask.before_first_request`.  Such a function is
         executed before the first request to the application.
         """

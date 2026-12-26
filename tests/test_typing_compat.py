@@ -173,3 +173,118 @@ def test_stream_with_context_hints():
     arg = _union_args(hints["generator_or_function"])
     assert t.Iterator[t.AnyStr] in arg
     assert hints["return"] == t.Iterator[t.AnyStr]
+
+
+def test_request_hook_typing_allows_short_circuit():
+    from flask.typing import BeforeRequestCallable
+    from flask.typing import ResponseReturnValue
+
+    *params, result = BeforeRequestCallable.__args__
+    assert params == []
+    assert result == t.Optional[ResponseReturnValue]
+
+    for owner, name in [
+        (Scaffold, "before_request"),
+        (flask.Blueprint, "before_app_request"),
+    ]:
+        assert _hints(getattr(owner, name))["f"].__bound__ == BeforeRequestCallable
+
+
+@pytest.mark.parametrize(
+    "owner, name",
+    [
+        (flask.Flask, "before_first_request"),
+        (flask.Blueprint, "before_app_first_request"),
+        (Scaffold, "teardown_request"),
+        (flask.Flask, "teardown_appcontext"),
+        (flask.Blueprint, "teardown_app_request"),
+    ],
+)
+def test_return_ignored_hooks_typed_as_none(owner, name):
+    bound = _hints(getattr(owner, name))["f"].__bound__
+    assert bound.__args__[-1] is type(None)
+
+
+@pytest.mark.parametrize(
+    "owner, name",
+    [
+        (flask.Flask, "template_filter"),
+        (flask.Flask, "template_test"),
+        (flask.Flask, "template_global"),
+        (flask.Blueprint, "app_template_filter"),
+        (flask.Blueprint, "app_template_test"),
+        (flask.Blueprint, "app_template_global"),
+    ],
+)
+def test_template_helpers_accept_any_signature(owner, name):
+    ret = _hints(getattr(owner, name))["return"]
+    bound = ret.__args__[-1].__bound__
+    assert bound.__args__[0] is Ellipsis
+
+
+def test_template_global_called_with_arguments(app):
+    @app.template_global()
+    def add(a, b=1):
+        return a + b
+
+    with app.app_context():
+        assert flask.render_template_string("{{ add(2) }} {{ add(2, 3) }}") == "3 5"
+
+
+@pytest.mark.parametrize(
+    "owner, name", [(Scaffold, "errorhandler"), (flask.Blueprint, "app_errorhandler")]
+)
+def test_error_handler_typing_keeps_exception_type(owner, name):
+    from flask.typing import ErrorHandlerCallable
+
+    # The accepted handler shape takes any argument, so a handler typed
+    # for a specific exception class is valid, and decorating it returns
+    # that same type.
+    assert ErrorHandlerCallable.__args__[0] is t.Any
+    ret = _hints(getattr(owner, name))["return"]
+    assert ret.__args__[0] is ret.__args__[-1]
+    assert ret.__args__[-1].__bound__ == ErrorHandlerCallable
+    assert Scaffold.register_error_handler.__annotations__["f"] is ErrorHandlerCallable
+
+
+def test_error_handler_registration_behavior_unchanged(app, client):
+    class Custom(Exception):
+        pass
+
+    @app.errorhandler(Custom)
+    def handle(e: Custom):
+        return "custom", 400
+
+    @app.route("/")
+    def index():
+        raise Custom()
+
+    assert client.get("/").status_code == 400
+
+    with pytest.raises(KeyError, match="not a recognized HTTP error code"):
+        app.register_error_handler(999, handle)
+
+
+@pytest.mark.parametrize("owner", [flask.Flask, flask.Blueprint, Scaffold])
+def test_static_folder_typing_accepts_pathlike(owner):
+    hint = _hints(owner.__init__)["static_folder"]
+    assert {os.PathLike, str, type(None)} <= _union_args(hint)
+
+
+def test_static_folder_pathlike_matches_string(app):
+    import pathlib
+
+    root = os.path.dirname(__file__)
+    by_str = flask.Flask(__name__, static_folder="static")
+    by_path = flask.Flask(__name__, static_folder=pathlib.Path("static"))
+    assert by_path.static_folder == by_str.static_folder == os.path.join(root, "static")
+    assert by_path.static_url_path == by_str.static_url_path == "/static"
+
+    rv = by_path.test_client().get("/static/index.html")
+    assert rv.status_code == 200
+    with open(os.path.join(root, "static", "index.html"), "rb") as f:
+        assert rv.data == f.read()
+    rv.close()
+
+    bp = flask.Blueprint("bp", __name__, static_folder=pathlib.Path("static"))
+    assert bp.static_folder == os.path.join(root, "static")

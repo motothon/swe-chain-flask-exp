@@ -1140,3 +1140,133 @@ def test_nested_blueprint_registration_name(app, client):
     assert set(app.blueprints) == {"renamed", "renamed.child"}
     assert "renamed" in app.cli.commands
     assert "renamed.child" in app.cli.commands
+
+
+def test_blueprint_renamed_registrations_keep_local_behavior(app, client):
+    bp = flask.Blueprint("bp", __name__)
+    calls = []
+
+    class Custom(Exception):
+        pass
+
+    @bp.before_request
+    def before():
+        flask.g.seen = flask.request.blueprint
+
+    @bp.after_request
+    def after(response):
+        response.headers["X-BP"] = flask.request.blueprint
+        return response
+
+    @bp.teardown_request
+    def teardown(exc):
+        calls.append(flask.request.blueprint)
+
+    @bp.route("/")
+    def index():
+        return flask.g.get("seen", "missing")
+
+    @bp.route("/403")
+    def forbidden():
+        flask.abort(403)
+
+    @bp.route("/custom")
+    def custom():
+        raise Custom()
+
+    @bp.errorhandler(403)
+    def handle_403(e):
+        return f"403 {flask.request.blueprint}", 200
+
+    @bp.errorhandler(Custom)
+    def handle_custom(e):
+        return f"custom {flask.request.blueprint}", 200
+
+    app.register_blueprint(bp, url_prefix="/a")
+    app.register_blueprint(bp, url_prefix="/b", name="alt")
+    parent = flask.Blueprint("parent", __name__)
+    parent.register_blueprint(bp, url_prefix="/c", name="child")
+    app.register_blueprint(parent, url_prefix="/p")
+
+    for prefix, name in [("/a", "bp"), ("/b", "alt"), ("/p/c", "parent.child")]:
+        rv = client.get(f"{prefix}/")
+        assert rv.data == name.encode()
+        assert rv.headers["X-BP"] == name
+        assert client.get(f"{prefix}/403").data == f"403 {name}".encode()
+        assert client.get(f"{prefix}/custom").data == f"custom {name}".encode()
+
+    assert calls.count("bp") == calls.count("alt") == calls.count("parent.child") == 3
+
+
+def test_nested_callback_order(app, client):
+    parent = flask.Blueprint("parent", __name__)
+    child = flask.Blueprint("child", __name__)
+    calls = []
+
+    for name, scope in [("app", app), ("parent", parent), ("child", child)]:
+
+        def make(name, scope):
+            @scope.url_value_preprocessor
+            def preprocess(endpoint, values):
+                calls.append(f"{name}_preprocess")
+
+            @scope.before_request
+            def before():
+                calls.append(f"{name}_before")
+                flask.g.last_before = name
+
+            @scope.after_request
+            def after(response):
+                calls.append(f"{name}_after")
+                return response
+
+            @scope.teardown_request
+            def teardown(exc):
+                calls.append(f"{name}_teardown")
+
+            @scope.context_processor
+            def ctx():
+                return {"owner": name, "explicit": name}
+
+            @scope.url_defaults
+            def defaults(endpoint, values):
+                values["page"] = name
+
+        make(name, scope)
+
+    @child.route("/<page>")
+    def index(page):
+        calls.append("view")
+        return flask.render_template_string(
+            "{{ owner }} {{ explicit }} {{ url_for('parent.child.index') }}",
+            explicit="caller",
+        ) + f" {flask.g.last_before}"
+
+    parent.register_blueprint(child, url_prefix="/child")
+    app.register_blueprint(parent, url_prefix="/parent")
+
+    rv = client.get("/parent/child/x")
+    assert rv.data == b"child caller /parent/child/child child"
+    assert calls == [
+        "app_preprocess",
+        "parent_preprocess",
+        "child_preprocess",
+        "app_before",
+        "parent_before",
+        "child_before",
+        "view",
+        "child_after",
+        "parent_after",
+        "app_after",
+        "child_teardown",
+        "parent_teardown",
+        "app_teardown",
+    ]
+
+    # Templating and URL building still work outside a request.
+    app.config["SERVER_NAME"] = "localhost"
+
+    with app.app_context():
+        url = flask.url_for("parent.child.index")
+        assert url == "http://localhost/parent/child/child"
+        assert flask.render_template_string("{{ owner }}") == "app"

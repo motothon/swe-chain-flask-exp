@@ -59,11 +59,12 @@ from .signals import request_tearing_down
 from .templating import DispatchingJinjaLoader
 from .templating import Environment
 from .typing import AfterRequestCallable
+from .typing import BeforeFirstRequestCallable
 from .typing import BeforeRequestCallable
 from .typing import ErrorHandlerCallable
 from .typing import ResponseReturnValue
 from .typing import ShellContextProcessorCallable
-from .typing import T_before_request
+from .typing import T_before_first_request
 from .typing import T_shell_context_processor
 from .typing import T_teardown
 from .typing import T_template_filter
@@ -395,7 +396,7 @@ class Flask(Scaffold):
         self,
         import_name: str,
         static_url_path: t.Optional[str] = None,
-        static_folder: t.Optional[str] = "static",
+        static_folder: t.Optional[t.Union[str, os.PathLike]] = "static",
         static_host: t.Optional[str] = None,
         host_matching: bool = False,
         subdomain_matching: bool = False,
@@ -446,7 +447,7 @@ class Flask(Scaffold):
         #: :meth:`before_first_request` decorator.
         #:
         #: .. versionadded:: 0.8
-        self.before_first_request_funcs: t.List[BeforeRequestCallable] = []
+        self.before_first_request_funcs: t.List[BeforeFirstRequestCallable] = []
 
         #: A list of functions that are called when the application context
         #: is destroyed.  Since the application context is also torn down
@@ -755,7 +756,7 @@ class Flask(Scaffold):
         ] = self.template_context_processors[None]
         reqctx = _request_ctx_stack.top
         if reqctx is not None:
-            for bp in self._request_blueprints():
+            for bp in reversed(self._request_blueprints()):
                 if bp in self.template_context_processors:
                     funcs = chain(funcs, self.template_context_processors[bp])
         orig_ctx = context.copy()
@@ -1220,7 +1221,9 @@ class Flask(Scaffold):
         self.jinja_env.globals[name or f.__name__] = f
 
     @setupmethod
-    def before_first_request(self, f: T_before_request) -> T_before_request:
+    def before_first_request(
+        self, f: T_before_first_request
+    ) -> T_before_first_request:
         """Registers a function to be run before the first request to this
         instance of the application.
 
@@ -1811,7 +1814,9 @@ class Flask(Scaffold):
             # This is called by url_for, which can be called outside a
             # request, so request.blueprints can't be used.
             bps = _split_blueprint_path(endpoint.rpartition(".")[0])
-            bp_funcs = chain.from_iterable(self.url_default_functions[bp] for bp in bps)
+            bp_funcs = chain.from_iterable(
+                self.url_default_functions[bp] for bp in reversed(bps)
+            )
             funcs = chain(funcs, bp_funcs)
         for func in funcs:
             func(endpoint, values)
@@ -1853,14 +1858,14 @@ class Flask(Scaffold):
         funcs: t.Iterable[URLValuePreprocessorCallable] = self.url_value_preprocessors[
             None
         ]
-        for bp in self._request_blueprints():
+        for bp in reversed(self._request_blueprints()):
             if bp in self.url_value_preprocessors:
                 funcs = chain(funcs, self.url_value_preprocessors[bp])
         for func in funcs:
             func(request.endpoint, request.view_args)
 
         funcs: t.Iterable[BeforeRequestCallable] = self.before_request_funcs[None]
-        for bp in self._request_blueprints():
+        for bp in reversed(self._request_blueprints()):
             if bp in self.before_request_funcs:
                 funcs = chain(funcs, self.before_request_funcs[bp])
         for func in funcs:
@@ -1921,12 +1926,12 @@ class Flask(Scaffold):
         """
         if exc is _sentinel:
             exc = sys.exc_info()[1]
-        funcs: t.Iterable[TeardownCallable] = reversed(
-            self.teardown_request_funcs[None]
-        )
+        funcs: t.Iterable[TeardownCallable] = ()
         for bp in self._request_blueprints():
             if bp in self.teardown_request_funcs:
                 funcs = chain(funcs, reversed(self.teardown_request_funcs[bp]))
+        if None in self.teardown_request_funcs:
+            funcs = chain(funcs, reversed(self.teardown_request_funcs[None]))
         for func in funcs:
             self.ensure_sync(func)(exc)
         request_tearing_down.send(self, exc=exc)
@@ -2097,5 +2102,5 @@ class Flask(Scaffold):
         """
         return self.wsgi_app(environ, start_response)
 
-    def _request_blueprints(self) -> t.Iterable[str]:
+    def _request_blueprints(self) -> t.List[str]:
         return _request_ctx_stack.top.request.blueprints

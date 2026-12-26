@@ -35,14 +35,15 @@ ResponseReturnValue = t.Union[
 
 AppOrBlueprintKey = t.Optional[str]  # The App key is None, whereas blueprints are named
 AfterRequestCallable = t.Callable[["Response"], "Response"]
-BeforeRequestCallable = t.Callable[[], None]
+BeforeFirstRequestCallable = t.Callable[[], None]
+BeforeRequestCallable = t.Callable[[], t.Optional[ResponseReturnValue]]
 ErrorHandlerCallable = t.Callable[[t.Any], ResponseReturnValue]
 ShellContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]
 TeardownCallable = t.Callable[[t.Optional[BaseException]], None]
 TemplateContextProcessorCallable = t.Callable[[], t.Dict[str, t.Any]]
-TemplateFilterCallable = t.Callable[[t.Any], str]
-TemplateGlobalCallable = t.Callable[[], t.Any]
-TemplateTestCallable = t.Callable[[t.Any], bool]
+TemplateFilterCallable = t.Callable[..., t.Any]
+TemplateGlobalCallable = t.Callable[..., t.Any]
+TemplateTestCallable = t.Callable[..., bool]
 URLDefaultCallable = t.Callable[[str, dict], None]
 URLValuePreprocessorCallable = t.Callable[[t.Optional[str], t.Optional[dict]], None]
 
@@ -50,7 +51,12 @@ URLValuePreprocessorCallable = t.Callable[[t.Optional[str], t.Optional[dict]], N
 # keep the decorated function's own type while checking it against the
 # callback shape the decorator expects.
 T_after_request = t.TypeVar("T_after_request", bound=AfterRequestCallable)
+T_before_first_request = t.TypeVar(
+    "T_before_first_request", bound=BeforeFirstRequestCallable
+)
 T_before_request = t.TypeVar("T_before_request", bound=BeforeRequestCallable)
+# The bound takes any argument, so a handler can annotate the specific
+# exception class it handles and keep that type when decorated.
 T_error_handler = t.TypeVar("T_error_handler", bound=ErrorHandlerCallable)
 T_shell_context_processor = t.TypeVar(
     "T_shell_context_processor", bound=ShellContextProcessorCallable

@@ -400,3 +400,17 @@ def test_html_method():
 
     result = json.dumps(ObjectWithHTML())
     assert result == '"<p>test</p>"'
+
+
+def test_jsonify_decimal(app, client):
+    from decimal import Decimal
+
+    app.add_url_rule(
+        "/", "index", lambda: flask.jsonify(x=Decimal("0.10"), y=[Decimal("1E+2")])
+    )
+    assert client.get("/").get_json() == {"x": "0.10", "y": ["1E+2"]}
+
+    with app.app_context():
+        assert flask.json.dumps(Decimal("3.14159265358979323846")) == (
+            '"3.14159265358979323846"'
+        )

@@ -146,6 +146,87 @@ def test_find_best_app(test_apps):
 
     pytest.raises(TypeError, find_best_app, script_info, Module)
 
+    class Module:
+        @staticmethod
+        def create_app(foo, bar):
+            return Flask("appname2")
+
+    with pytest.raises(NoAppException) as excinfo:
+        find_best_app(script_info, Module)
+
+    assert isinstance(excinfo.value.__cause__, TypeError)
+
+
+def test_find_best_app_factory_kwargs(test_apps, recwarn):
+    script_info = ScriptInfo()
+    received = []
+
+    class Module:
+        @staticmethod
+        def create_app(**kwargs):
+            received.append(kwargs)
+            return Flask("appname")
+
+    assert find_best_app(script_info, Module).name == "appname"
+
+    class Module:
+        @staticmethod
+        def create_app(*args):
+            received.append(args)
+            return Flask("appname")
+
+    assert find_best_app(script_info, Module).name == "appname"
+    assert received == [{}, ()]
+    assert not [w for w in recwarn if w.category is DeprecationWarning]
+
+
+def test_locate_app_factory_kwargs(test_apps, recwarn):
+    module = types.ModuleType("kwargs_factory")
+    received = []
+
+    def create_app(**kwargs):
+        received.append(kwargs)
+        return Flask("appname")
+
+    module.create_app = create_app
+    sys.modules["kwargs_factory"] = module
+
+    try:
+        info = ScriptInfo()
+        assert locate_app(info, "kwargs_factory", "create_app").name == "appname"
+        assert locate_app(info, "kwargs_factory", "create_app(a=1)").name == "appname"
+    finally:
+        del sys.modules["kwargs_factory"]
+
+    assert received == [{}, {"a": 1}]
+    assert not [w for w in recwarn if w.category is DeprecationWarning]
+
+
+def test_lazy_load_error(monkeypatch):
+    """With lazy loading, the error raised while loading the app in the
+    background is re-raised as-is when the app is first called.
+    """
+    from flask import cli
+
+    class BadExc(Exception):
+        pass
+
+    def bad_load():
+        raise BadExc("original")
+
+    class SyncThread:
+        def __init__(self, target, args=()):
+            self.target = target
+
+        def start(self):
+            self.target()
+
+    monkeypatch.setattr(cli, "Thread", SyncThread)
+    lazy = cli.DispatchingApp(bad_load, use_eager_loading=False)
+
+    with pytest.raises(BadExc, match="original"):
+        lazy({}, lambda *a: None)
+
 
 @pytest.mark.parametrize(
     "value,path,result",
@@ -237,8 +318,13 @@ def test_locate_app(test_apps, iname, aname, result):
 def test_locate_app_raises(test_apps, iname, aname):
     info = ScriptInfo()
 
-    with pytest.raises(NoAppException):
+    with pytest.raises(NoAppException) as excinfo:
         locate_app(info, iname, aname)
+
+    # The lookup failure is reported on its own, not as an error raised
+    # "during handling of" an internal exception.
+    exc = excinfo.value
+    assert exc.__context__ is None or exc.__suppress_context__ or exc.__cause__
 
 
 def test_locate_app_suppress_raise(test_apps):

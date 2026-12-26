@@ -1,5 +1,32 @@
 .. currentmodule:: flask
 
+Version 2.0.2
+-------------
+
+Unreleased
+
+-   ``View`` and ``MethodView`` support async handlers.
+-   Registering the same blueprint more than once with different names
+    keeps each registration's request hooks and error handlers.
+-   ``JSONEncoder`` serializes ``decimal.Decimal`` to a string.
+-   With lazy loading, the CLI re-raises the original error raised
+    while loading the app. App lookup failures raise ``NoAppException``
+    without unrelated exception context.
+-   An app factory that only takes ``**kwargs``, such as
+    ``create_app(**kwargs)``, is called without ``script_info``.
+-   Nested blueprint callbacks that run before the view, such as
+    ``before_request``, ``url_value_preprocessor``,
+    ``context_processor``, and ``url_defaults``, are called from the app
+    down to the innermost blueprint. ``after_request`` and
+    ``teardown_request`` are called from the innermost blueprint out to
+    the app.
+-   Fix type annotations: ``before_request`` may return a response,
+    ``before_first_request`` and ``teardown_*`` return values are
+    ignored, template filters, tests, and globals accept any arguments,
+    error handlers may annotate a specific exception class, and
+    ``static_folder`` accepts ``os.PathLike``.
+
+
 Version 2.0.1
 -------------
 
