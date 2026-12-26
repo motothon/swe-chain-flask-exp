@@ -1,5 +1,16 @@
 .. currentmodule:: flask
 
+Version 2.1.1
+-------------
+
+Unreleased
+
+-   Set the minimum required version of importlib_metadata to 3.6.0,
+    which is required on Python < 3.10. The backport is used for CLI
+    plugin command discovery, older versions raise a ``TypeError``
+    when selecting entry points by group.
+
+
 Version 2.1.0
 -------------
 

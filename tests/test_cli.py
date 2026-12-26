@@ -6,6 +6,7 @@ import sys
 import time
 import types
 from functools import partial
+from pathlib import Path
 from unittest.mock import patch
 
 import click
@@ -768,6 +769,46 @@ def test_plugin_commands_python_39_metadata(monkeypatch):
 
     monkeypatch.setattr("flask.cli.metadata.entry_points", entry_points)
     assert list(_get_command_entry_points()) == [sentinel]
+
+
+def test_metadata_module_selection():
+    # Python >= 3.10 uses the stdlib, older versions prefer the backport,
+    # which supports selecting entry points by group.
+    import flask.cli
+
+    if sys.version_info >= (3, 10):
+        import importlib.metadata
+
+        assert flask.cli.metadata is importlib.metadata
+    else:
+        try:
+            import importlib_metadata
+        except ImportError:
+            pytest.skip("importlib_metadata is not installed")
+
+        assert flask.cli.metadata is importlib_metadata
+
+
+def test_importlib_metadata_requirement():
+    # Python < 3.10 must install a compatible importlib_metadata, newer
+    # versions must not require it.
+    import ast
+
+    setup_py = Path(__file__).parents[1] / "setup.py"
+
+    if not setup_py.is_file():
+        pytest.skip("setup.py is not available")
+
+    tree = ast.parse(setup_py.read_text(encoding="utf-8"))
+    requires = None
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.keyword) and node.arg == "install_requires":
+            requires = ast.literal_eval(node.value)
+
+    assert requires is not None
+    req = [r for r in requires if r.replace(" ", "").startswith("importlib-metadata")]
+    assert req == ["importlib-metadata>=3.6.0; python_version < '3.10'"]
 
 
 def test_main_no_click_deprecation_warning():
