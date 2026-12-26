@@ -1,4 +1,5 @@
 import ast
+import importlib
 import inspect
 import os
 import platform
@@ -289,17 +290,39 @@ def locate_app(module_name, app_name, raise_if_not_found=True):
         return find_app_by_string(module, app_name)
 
 
+def _get_package_version(name: str) -> str:
+    """Get the installed version of a distribution using
+    :mod:`importlib.metadata`. If the metadata is not available, fall
+    back to the module's ``__version__`` attribute, or ``"unknown"``.
+    """
+    from importlib import metadata
+
+    try:
+        return metadata.version(name)
+    except Exception:
+        pass
+
+    import warnings
+
+    try:
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")
+            module = importlib.import_module(name)
+            version = getattr(module, "__version__", None)
+    except Exception:
+        version = None
+
+    return str(version) if version is not None else "unknown"
+
+
 def get_version(ctx, param, value):
     if not value or ctx.resilient_parsing:
         return
 
-    import werkzeug
-    from . import __version__
-
     click.echo(
         f"Python {platform.python_version()}\n"
-        f"Flask {__version__}\n"
-        f"Werkzeug {werkzeug.__version__}",
+        f"Flask {_get_package_version('flask')}\n"
+        f"Werkzeug {_get_package_version('werkzeug')}",
         color=ctx.color,
     )
     ctx.exit()

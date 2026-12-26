@@ -1,12 +1,12 @@
 import click
 import pytest
-import werkzeug
 
 import flask
 from flask.globals import _cv_request
 from flask import appcontext_popped
 from flask.cli import ScriptInfo
 from flask.json import jsonify
+from flask.testing import _get_werkzeug_version
 from flask.testing import EnvironBuilder
 from flask.testing import FlaskCliRunner
 
@@ -46,7 +46,18 @@ def test_environ_base_default(app, client, app_ctx):
 
     rv = client.get("/")
     assert rv.data == b"127.0.0.1"
-    assert flask.g.user_agent == f"werkzeug/{werkzeug.__version__}"
+    assert flask.g.user_agent == f"Werkzeug/{_get_werkzeug_version()}"
+
+
+def test_werkzeug_version_from_metadata(monkeypatch):
+    from importlib import metadata
+
+    import flask.testing
+
+    monkeypatch.setattr(flask.testing, "_werkzeug_version", "")
+    monkeypatch.setattr(metadata, "version", lambda name: "1.2.3")
+    assert _get_werkzeug_version() == "1.2.3"
+    assert flask.testing._werkzeug_version == "1.2.3"
 
 
 def test_environ_base_modified(app, client, app_ctx):

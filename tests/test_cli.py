@@ -416,9 +416,11 @@ def test_locate_app_suppress_raise(test_apps):
 
 
 def test_get_version(test_apps, capsys):
-    from flask import __version__ as flask_version
-    from werkzeug import __version__ as werkzeug_version
+    from flask.cli import _get_package_version
     from platform import python_version
+
+    flask_version = _get_package_version("flask")
+    werkzeug_version = _get_package_version("werkzeug")
 
     class MockCtx:
         resilient_parsing = False
@@ -433,6 +435,29 @@ def test_get_version(test_apps, capsys):
     assert f"Python {python_version()}" in out
     assert f"Flask {flask_version}" in out
     assert f"Werkzeug {werkzeug_version}" in out
+
+
+def test_get_package_version_uses_metadata(monkeypatch):
+    from importlib import metadata
+
+    from flask.cli import _get_package_version
+
+    monkeypatch.setattr(metadata, "version", lambda name: f"{name}-9.9.9")
+    assert _get_package_version("flask") == "flask-9.9.9"
+
+
+def test_get_package_version_fallback(monkeypatch):
+    from importlib import metadata
+
+    import flask
+    from flask.cli import _get_package_version
+
+    def raise_not_found(name):
+        raise metadata.PackageNotFoundError(name)
+
+    monkeypatch.setattr(metadata, "version", raise_not_found)
+    assert _get_package_version("flask") == flask.__version__
+    assert _get_package_version("not_a_real_module_xyz") == "unknown"
 
 
 def test_scriptinfo(test_apps, monkeypatch):
@@ -991,7 +1016,7 @@ def test_packaging_metadata():
     project = data["project"]
     assert project["requires-python"] == ">=3.8"
     deps = {r.split(">=")[0]: r for r in project["dependencies"]}
-    assert deps["Werkzeug"] == "Werkzeug>=2.3.3"
+    assert deps["Werkzeug"] == "Werkzeug>=2.3.7"
     assert deps["Jinja2"] == "Jinja2>=3.1.2"
     assert deps["itsdangerous"] == "itsdangerous>=2.1.2"
     assert deps["click"] == "click>=8.1.3"
@@ -999,6 +1024,10 @@ def test_packaging_metadata():
     assert set(project["optional-dependencies"]) == {"async", "dotenv"}
     assert project["scripts"] == {"flask": "flask.cli:main"}
     assert not (Path(__file__).parents[1] / "setup.py").exists()
+    assert project["version"] == "2.3.3"
+    assert data["build-system"]["build-backend"] == "flit_core.buildapi"
+    assert any(r.startswith("flit_core") for r in data["build-system"]["requires"])
+    assert "setuptools" not in data.get("tool", {})
 
 
 def test_main_no_click_deprecation_warning():

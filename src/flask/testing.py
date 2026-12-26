@@ -111,6 +111,31 @@ def _restore_context(ctx: t.Any) -> t.Iterator[None]:
             cv.reset(token)
 
 
+_werkzeug_version = ""
+
+
+def _get_werkzeug_version() -> str:
+    """Get the installed Werkzeug version from package metadata, caching
+    the result. Falls back to ``werkzeug.__version__`` if the metadata is
+    not available.
+    """
+    global _werkzeug_version
+
+    if not _werkzeug_version:
+        from importlib import metadata
+
+        try:
+            _werkzeug_version = metadata.version("werkzeug")
+        except Exception:
+            import warnings
+
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                _werkzeug_version = str(getattr(werkzeug, "__version__", ""))
+
+    return _werkzeug_version
+
+
 class FlaskClient(Client):
     """Works like a regular Werkzeug test client but has some knowledge about
     how Flask works to defer the cleanup of the request context stack to the
@@ -135,7 +160,7 @@ class FlaskClient(Client):
         self._context_stack = ExitStack()
         self.environ_base = {
             "REMOTE_ADDR": "127.0.0.1",
-            "HTTP_USER_AGENT": f"werkzeug/{werkzeug.__version__}",
+            "HTTP_USER_AGENT": f"Werkzeug/{_get_werkzeug_version()}",
         }
 
     @contextmanager

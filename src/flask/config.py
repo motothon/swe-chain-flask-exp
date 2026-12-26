@@ -70,7 +70,11 @@ class Config(dict):
     :param defaults: an optional dictionary of default values
     """
 
-    def __init__(self, root_path: str, defaults: t.Optional[dict] = None) -> None:
+    def __init__(
+        self,
+        root_path: t.Union[str, "os.PathLike[str]"],
+        defaults: t.Optional[dict] = None,
+    ) -> None:
         dict.__init__(self, defaults or {})
         self.root_path = root_path
 
@@ -162,7 +166,9 @@ class Config(dict):
 
         return True
 
-    def from_pyfile(self, filename: str, silent: bool = False) -> bool:
+    def from_pyfile(
+        self, filename: t.Union[str, "os.PathLike[str]"], silent: bool = False
+    ) -> bool:
         """Updates the values in the config from a Python file.  This function
         behaves as if the file was imported as module with the
         :meth:`from_object` function.
@@ -173,10 +179,13 @@ class Config(dict):
         :param silent: set to ``True`` if you want silent failure for missing
                        files.
 
+        .. versionchanged:: 2.3.3
+            ``filename`` may be a :class:`os.PathLike` object.
+
         .. versionadded:: 0.7
            `silent` parameter.
         """
-        filename = os.path.join(self.root_path, filename)
+        filename = os.fspath(os.path.join(self.root_path, filename))
         d = types.ModuleType("config")
         d.__file__ = filename
         try:
@@ -230,7 +239,7 @@ class Config(dict):
 
     def from_file(
         self,
-        filename: str,
+        filename: t.Union[str, "os.PathLike[str]"],
         load: t.Callable[[t.IO[t.Any]], t.Mapping],
         silent: bool = False,
         text: bool = True,
@@ -257,12 +266,15 @@ class Config(dict):
         :param text: Open the file in text or binary mode.
         :return: ``True`` if the file was loaded successfully.
 
+        .. versionchanged:: 2.3.3
+            ``filename`` may be a :class:`os.PathLike` object.
+
         .. versionchanged:: 2.3
             The ``text`` parameter was added.
 
         .. versionadded:: 2.0
         """
-        filename = os.path.join(self.root_path, filename)
+        filename = os.fspath(os.path.join(self.root_path, filename))
 
         try:
             with open(filename, "r" if text else "rb") as f:

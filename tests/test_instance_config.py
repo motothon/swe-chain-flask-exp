@@ -113,7 +113,7 @@ def test_uninstalled_package_paths(modules_tmpdir, purge_module):
 
 
 def test_installed_module_paths(
-    modules_tmpdir, modules_tmpdir_prefix, purge_module, site_packages, limit_loader
+    modules_tmpdir, modules_tmpdir_prefix, purge_module, site_packages
 ):
     site_packages.join("site_app.py").write(
         "import flask\napp = flask.Flask(__name__)\n"
@@ -126,7 +126,7 @@ def test_installed_module_paths(
 
 
 def test_installed_package_paths(
-    limit_loader, modules_tmpdir, modules_tmpdir_prefix, purge_module, monkeypatch
+    modules_tmpdir, modules_tmpdir_prefix, purge_module, monkeypatch
 ):
     installed_path = modules_tmpdir.mkdir("path")
     monkeypatch.syspath_prepend(installed_path)
@@ -144,7 +144,7 @@ def test_installed_package_paths(
 
 
 def test_prefix_package_paths(
-    limit_loader, modules_tmpdir, modules_tmpdir_prefix, purge_module, site_packages
+    modules_tmpdir, modules_tmpdir_prefix, purge_module, site_packages
 ):
     app = site_packages.mkdir("site_package")
     init = app.join("__init__.py")
@@ -172,3 +172,54 @@ def test_egg_installed_paths(install_egg, modules_tmpdir, modules_tmpdir_prefix)
     finally:
         if "site_egg" in sys.modules:
             del sys.modules["site_egg"]
+
+
+def test_unresolvable_import_name_uses_cwd():
+    from flask.helpers import get_root_path
+    from flask.scaffold import _find_package_path
+
+    name = "flask_test_does_not_exist_xyz"
+    assert get_root_path(name) == os.getcwd()
+    assert _find_package_path(name) == os.getcwd()
+
+    app = flask.Flask(name)
+    assert app.root_path == os.getcwd()
+    assert app.instance_path == os.path.join(os.getcwd(), "instance")
+
+
+def test_main_without_spec_uses_cwd(monkeypatch):
+    from flask.scaffold import _find_package_path
+
+    main = sys.modules["__main__"]
+    monkeypatch.setattr(main, "__spec__", None, raising=False)
+    assert _find_package_path("__main__") == os.getcwd()
+
+
+def test_direct_script_paths(tmp_path):
+    import subprocess
+
+    script = tmp_path / "script_app.py"
+    script.write_text(
+        "import os\n"
+        "import flask\n"
+        "app = flask.Flask(__name__)\n"
+        "print(app.root_path)\n"
+        "print(app.instance_path)\n"
+    )
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        [os.path.dirname(os.path.dirname(flask.__file__))]
+        + [p for p in env.get("PYTHONPATH", "").split(os.pathsep) if p]
+    )
+    out = subprocess.run(
+        [sys.executable, str(script)],
+        cwd=str(cwd),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=True,
+    ).stdout.splitlines()
+    assert os.path.normcase(out[0]) == os.path.normcase(str(tmp_path))
+    assert os.path.normcase(out[1]) == os.path.normcase(str(cwd / "instance"))
