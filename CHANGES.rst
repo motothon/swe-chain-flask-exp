@@ -1,5 +1,20 @@
 .. currentmodule:: flask
 
+Version 2.2.2
+-------------
+
+Unreleased
+
+-   Update Werkzeug dependency to >= 2.2.2. This includes fixes related
+    to the new faster router, header parsing, and the development
+    server.
+-   Fix the default value for ``app.env`` to be ``"production"``. This
+    attribute remains deprecated.
+-   Don't show the deprecated ``app.env`` value in the ``flask shell``
+    banner.
+-   The development server warning is shown once, by Werkzeug, instead
+    of being duplicated by Flask.
+
 Version 2.2.1
 -------------
 

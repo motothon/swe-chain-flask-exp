@@ -2261,3 +2261,18 @@ def test_permanent_session_cookie_expires(app, client):
 
     rv = client.get("/")
     assert "Expires=" in rv.headers["Set-Cookie"]
+
+
+def test_env_defaults_to_production(monkeypatch):
+    monkeypatch.delenv("FLASK_ENV", raising=False)
+    app = flask.Flask(__name__)
+    assert app.config["ENV"] == "production"
+
+    with pytest.deprecated_call():
+        assert app.env == "production"
+
+
+def test_env_explicit_value_preserved(monkeypatch):
+    monkeypatch.setenv("FLASK_ENV", "development")
+    app = flask.Flask(__name__)
+    assert app.config["ENV"] == "development"

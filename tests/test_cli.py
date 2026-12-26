@@ -324,14 +324,15 @@ def test_show_server_banner(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "Serving Flask app 'app.py'" in out
     assert "Debug mode: on" in out
-    assert "WARNING: This is a development server" in out
+    assert "WARNING: This is a development server" not in out
+    assert "production WSGI server" not in out
     assert "Environment" not in out
     assert "lazy loading" not in out
 
     show_server_banner(False, None)
     out = capsys.readouterr().out
     assert "Debug mode: off" in out
-    assert "WARNING: This is a development server" in out
+    assert "WARNING: This is a development server" not in out
 
     monkeypatch.setattr("flask.cli.is_running_from_reloader", lambda: True)
     show_server_banner(True, "app.py")
@@ -1221,3 +1222,4 @@ def test_shell_banner_no_env(app, runner, monkeypatch):
     result = runner.invoke(cli, ["shell"])
     assert result.exit_code == 0, result.output
     assert "App: flask_test\n" in banners[0]
+    assert "Environment" not in banners[0]
